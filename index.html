@@ -38,118 +38,84 @@
       canvas.idle {
         cursor: none;
       }
-      #settings {
-        position: fixed;
-        top: max(12px, calc(env(safe-area-inset-top) + 6px));
-        left: max(12px, calc(env(safe-area-inset-left) + 6px));
-        z-index: 1;
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-tap-highlight-color: transparent;
-      }
-      #settings-button {
-        display: grid;
-        place-items: center;
-        width: 44px;
-        height: 44px;
-        padding: 0;
-        border-radius: 50%;
-        border: 1px solid transparent;
-        color: #ffffffe0;
-        background: #0613213d;
-        cursor: pointer;
-        touch-action: manipulation;
-      }
-      #settings-button svg {
-        filter: drop-shadow(0 1px 2px #020912cf);
-      }
-      #settings-button:is(:hover, [aria-expanded='true']) {
-        color: white;
-        background: #081523b3;
-        border-color: #ffffff38;
-      }
-      #settings-panel {
-        position: absolute;
-        top: calc(100% + 8px);
-        width: min(334px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
-        border-radius: 18px;
-        background: #071624e6;
-        border: 1px solid #bddfff38;
-        box-shadow: 0 8px 32px #0109114d;
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-      }
-      #settings-panel label {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 17px 18px;
-        font-size: 16px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      #settings-panel small {
-        display: block;
-        margin-top: 4px;
-        color: #c1d0dc;
-        font-size: 12px;
-        font-weight: 400;
-        line-height: 1.4;
-      }
-      #encounters {
-        appearance: none;
-        -webkit-appearance: none;
-        flex: none;
-        margin: 0;
-        width: 46px;
-        height: 28px;
-        padding: 3px;
-        border-radius: 16px;
-        background: #5b6a78;
-        cursor: pointer;
-      }
-      #encounters::before {
-        content: '';
-        display: block;
-        width: 22px;
-        height: 22px;
-        background: white;
-        border-radius: 50%;
-        box-shadow: 0 1px 3px #02111e66;
-      }
-      #encounters:checked {
-        background: #19888f;
-      }
-      #encounters:checked::before {
-        transform: translateX(18px);
-      }
-      #settings :focus-visible {
-        outline: 2px solid #ffbc74;
-        outline-offset: 3px;
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        #encounters::before { transition: transform 0.16s; }
-        #encounters { transition: background-color 0.16s; }
-      }
-      #notice {
+
+      /* Minimal Replay button only (no text panels, no health bars, no notifications) */
+      #end-overlay {
         position: fixed;
         left: 50%;
-        bottom: max(7vh, env(safe-area-inset-bottom));
-        transform: translateX(-50%);
-        background: #030c14d9;
-        padding: 10px 17px;
-        border-radius: 8px;
+        bottom: max(36px, calc(env(safe-area-inset-bottom) + 28px));
+        transform: translateX(-50%) translateY(10px);
+        z-index: 3;
         pointer-events: none;
-        font-size: 14px;
-        line-height: 1.6;
         opacity: 0;
-        transition: opacity 0.22s;
-        max-width: 94vw;
-        width: max-content;
-        text-align: center;
-        word-break: keep-all;
+        transition: opacity 0.55s ease, transform 0.55s ease;
       }
+      #end-overlay.visible {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+        pointer-events: auto;
+      }
+      #replay-btn {
+        appearance: none;
+        border: 1px solid rgba(255, 232, 168, 0.55);
+        padding: 13px 38px;
+        border-radius: 999px;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        cursor: pointer;
+        color: #fffaf0;
+        background: rgba(7, 18, 30, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        box-shadow: 0 10px 32px rgba(0, 8, 18, 0.5);
+        transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+      }
+      #replay-btn:hover {
+        transform: translateY(-1px);
+        background: rgba(14, 34, 54, 0.88);
+        border-color: rgba(255, 232, 168, 0.9);
+      }
+      #replay-btn:active {
+        transform: translateY(1px);
+      }
+
+      /* Sleek Cinetour one-shot button */
+      #cinetour-btn {
+        position: fixed;
+        top: max(16px, env(safe-area-inset-top));
+        right: max(16px, env(safe-area-inset-right));
+        z-index: 3;
+        appearance: none;
+        border: 1px solid rgba(255, 232, 168, 0.45);
+        padding: 10px 22px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        cursor: pointer;
+        color: #fffaf0;
+        background: rgba(7, 18, 30, 0.62);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        box-shadow: 0 8px 24px rgba(0, 8, 18, 0.42);
+        transition: opacity 0.4s ease, transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+      }
+      #cinetour-btn:hover {
+        transform: translateY(-1px);
+        background: rgba(14, 34, 54, 0.86);
+        border-color: rgba(255, 232, 168, 0.9);
+      }
+      #cinetour-btn:active {
+        transform: translateY(1px);
+      }
+      #cinetour-btn.playing {
+        opacity: 0;
+        pointer-events: none;
+      }
+
       #touch {
         --edge: max(18px, calc(4.5dvh + env(safe-area-inset-bottom)));
         --size: clamp(94px, 25vmin, 112px);
@@ -160,14 +126,17 @@
         -webkit-tap-highlight-color: transparent;
       }
       #stick,
-      #zoom {
+      #zoom,
+      #touch-boost {
         position: fixed;
         bottom: var(--edge);
         touch-action: none;
         opacity: 0.78;
         transition: opacity 0.14s ease-out;
+        z-index: 2;
       }
       #stick.live,
+      #touch-boost.live,
       #zoom:has(.live, :active, :focus-visible) {
         opacity: 1;
       }
@@ -177,9 +146,7 @@
         width: var(--size);
         height: var(--size);
         border-radius: 50%;
-        box-shadow:
-          inset 0 0 0 1px #ffffff99,
-          0 0 5px #06142340;
+        box-shadow: inset 0 0 0 1px #ffffff99, 0 0 5px #06142340;
         background: #04162738;
         cursor: grab;
       }
@@ -196,6 +163,28 @@
       #stick.live::after {
         background: #f5fbffed;
         transition: none;
+      }
+      #touch-boost {
+        right: max(68px, calc(env(safe-area-inset-right) + 64px));
+        bottom: calc(var(--edge) + 22px);
+        width: 66px;
+        height: 66px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: rgba(15, 36, 56, 0.55);
+        border: 2px solid rgba(255, 224, 140, 0.6);
+      }
+      #touch-boost svg {
+        width: 24px;
+        height: 24px;
+        fill: #ffe28a;
+      }
+      #touch-boost.live {
+        background: #f59e0b;
+      }
+      #touch-boost.live svg {
+        fill: #06131f;
       }
       #zoom {
         right: 0;
@@ -259,25 +248,11 @@
         background: currentColor;
         box-shadow: 0 0 3px #08172880;
       }
-      #zoom :focus-visible {
-        outline: 2px solid currentColor;
-        outline-offset: -2px;
-      }
-      @media (max-height: 340px) {
-        #zoom {
-          bottom: max(4px, env(safe-area-inset-bottom));
-        }
-        #slider {
-          height: 96px;
-        }
-      }
-      #notice.visible {
-        opacity: 1;
-      }
+
       #loading {
         position: fixed;
         inset: 0;
-        z-index: 2;
+        z-index: 4;
         isolation: isolate;
         overflow: hidden;
         background: #08121e;
@@ -299,30 +274,6 @@
         z-index: -1;
         background: linear-gradient(#02091775, #0614231a 48%, #02121d08 61%, #020c18ef 100%);
       }
-      #loading h1 {
-        position: absolute;
-        margin: 0;
-        top: 22%;
-        transform: translateY(-50%);
-        width: 100%;
-        padding-left: 0.15em;
-        font:
-          400 min(6.5vw, 10vh, 110px)/1.1 Baskerville,
-          'Times New Roman',
-          serif;
-        letter-spacing: 0.15em;
-        text-align: center;
-        text-transform: uppercase;
-        text-shadow: 0 2px 14px #0308118f;
-      }
-      @media (max-aspect-ratio: 4/5) {
-        #loading h1 {
-          font-size: 12vw;
-        }
-        #loading h1 span {
-          display: block;
-        }
-      }
       #readout {
         position: absolute;
         width: min(64vw, 310px);
@@ -330,33 +281,16 @@
         transform: translateX(-50%);
         bottom: max(10%, calc(env(safe-area-inset-bottom) + 16px));
         text-align: center;
-        text-shadow: 0 1px 5px #010811;
       }
       #progress {
         position: relative;
-        text-transform: uppercase;
-        font-size: 11px;
-        line-height: 16px;
-        letter-spacing: 0.2em;
-        font-weight: 500;
-        text-align: left;
-        font-variant-numeric: tabular-nums;
-        padding-bottom: 11px;
-        border-bottom: 2px solid #ecf4ff45;
-      }
-      #progress::after {
-        content: attr(aria-valuenow) '%';
-        position: absolute;
-        right: 0;
-        letter-spacing: 0.09em;
+        height: 2px;
+        background: #ecf4ff45;
       }
       #progress::before {
         content: '';
         position: absolute;
-        bottom: -2px;
-        left: 0;
-        width: 100%;
-        height: 2px;
+        inset: 0;
         transform-origin: left;
         transform: scaleX(var(--loaded, 0));
         background: #ffe1a7;
@@ -374,45 +308,22 @@
         font: inherit;
         cursor: pointer;
       }
-      #failure:not(:empty),
-      noscript {
+      #failure:not(:empty) {
         display: block;
-        font-size: 15px;
-        line-height: 1.45;
-        text-wrap: balance;
+        font-size: 14px;
       }
       #loading.ready {
         opacity: 0;
         pointer-events: none;
       }
-      @media (prefers-reduced-motion: reduce) {
-        #loading,
-        #progress::before,
-        #notice,
-        #stick,
-        #stick::after,
-        #zoom {
-          transition: none;
-        }
-      }
     </style>
   </head>
   <body>
-    <section id="loading" aria-labelledby="title">
-      <h1 id="title">Storm <span>Passage</span></h1>
+    <section id="loading">
       <div id="readout">
-        <div
-          id="progress"
-          role="progressbar"
-          aria-label="Loading Storm Passage"
-          aria-valuenow="0"
-          hidden
-        >
-          Loading
-        </div>
+        <div id="progress" role="progressbar" aria-valuenow="0" hidden></div>
         <div id="failure" role="alert"></div>
-        <button id="retry" type="button" hidden>Try again</button>
-        <noscript>Enable JavaScript to play Storm Passage.</noscript>
+        <button id="retry" type="button" hidden>Replay</button>
       </div>
       <script>
         const meter = document.getElementById('progress')
@@ -426,54 +337,30 @@
         document.addEventListener('DOMContentLoaded', () => {
           if (!meter.dataset.started) {
             meter.hidden = true
-            document.getElementById('failure').textContent =
-              'The game could not finish loading. Check your connection and try again.'
             retry.hidden = false
           }
         })
       </script>
       <img src="/src/cover.jpg" alt="" fetchpriority="high" />
     </section>
-    <canvas
-      tabindex="0"
-      role="application"
-      aria-label="Storm Passage. W to accelerate, S to slow down or reverse, A and D to steer. Drag to look around, scroll to zoom. Space to pause, M for sound, L for lightning, E for rare encounters, H for help."
-    ></canvas>
-    <div id="settings" hidden>
-      <button type="button" id="settings-button" aria-label="Settings" title="Settings"
-        aria-expanded="false" aria-controls="settings-panel">
-        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
-          <path d="M3 6.5h3m5 0h10M3 17.5h10m5 0h3" />
-          <circle cx="8.5" cy="6.5" r="2.5" />
-          <circle cx="15.5" cy="17.5" r="2.5" />
-        </svg>
-      </button>
-      <div id="settings-panel" hidden>
-        <label>
-          <span>
-            <span id="encounters-title">Rare encounters</span>
-            <small id="encounters-detail">Whales, jellyfish, ruins &amp; rogue waves</small>
-          </span>
-          <input type="checkbox" role="switch" id="encounters" aria-labelledby="encounters-title"
-            aria-describedby="encounters-detail" aria-keyshortcuts="E" autocomplete="off" />
-        </label>
-      </div>
+
+    <canvas tabindex="0" role="application"></canvas>
+
+    <button id="cinetour-btn" type="button" hidden>Cinetour</button>
+
+    <div id="end-overlay" hidden>
+      <button id="replay-btn" type="button">Replay</button>
     </div>
+
     <div id="touch" hidden>
-      <div
-        id="stick"
-        role="group"
-        aria-label="Joystick. Move up or down to control speed and left or right to steer."
-      ></div>
-      <div id="zoom" role="group" aria-label="Camera distance">
+      <div id="stick" role="group"></div>
+      <div id="zoom" role="group">
         <button type="button" aria-label="Zoom in">
           <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 8h12M8 2v12" /></svg>
         </button>
         <div
           id="slider"
           role="slider"
-          aria-label="Zoom level"
           tabindex="0"
           aria-orientation="vertical"
           aria-valuemin="0"
@@ -484,7 +371,7 @@
         </button>
       </div>
     </div>
-    <div id="notice" role="status"></div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

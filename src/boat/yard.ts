@@ -28,23 +28,19 @@ export const bronze: Finish = [0x8f6232, 0.34, 0.69]
 export const rope: Finish = [0xb3b49d, 0.89, 0]
 export const hot: Finish = [0xffb656, 0.23, 0.04, 14]
 
-// Batch the fixed fittings into a single indexed mesh. Preserve normals at
-// chines and seam lines instead of smoothing adjacent panels together.
+export type PartClassifier = (cx: number, cy: number, cz: number) => Yard
+
+// Batch fixed fittings into indexed BufferGeometries. Supports routing primitives
+// into modular destructible sub-part yards by centroid when a classifier is active.
 export class Yard {
   private xyz: number[] = []
   private normals: number[] = []
   private color: number[] = []
   private material: number[] = []
   private indices: number[] = []
-  private add(g: BufferGeometry, finish: Finish, p?: Pt, q?: Quaternion, scale?: Pt) {
-    if (p)
-      g.applyMatrix4(
-        new Matrix4().compose(
-          new Vector3(...p),
-          q ?? new Quaternion(),
-          new Vector3(...(scale ?? [1, 1, 1])),
-        ),
-      )
+  classifier: PartClassifier | null = null
+
+  private appendGeometry(g: BufferGeometry, finish: Finish) {
     const pos = g.getAttribute('position')
     const normal = g.getAttribute('normal')
     const base = this.xyz.length / 3
@@ -61,6 +57,32 @@ export class Yard {
     } else {
       for (let i = 0; i < pos.count; i++) this.indices.push(base + i)
     }
+  }
+
+  private add(g: BufferGeometry, finish: Finish, p?: Pt, q?: Quaternion, scale?: Pt) {
+    if (p)
+      g.applyMatrix4(
+        new Matrix4().compose(
+          new Vector3(...p),
+          q ?? new Quaternion(),
+          new Vector3(...(scale ?? [1, 1, 1])),
+        ),
+      )
+    let target: Yard = this
+    if (this.classifier) {
+      const pos = g.getAttribute('position')
+      let cx = 0,
+        cy = 0,
+        cz = 0
+      for (let i = 0; i < pos.count; i++) {
+        cx += pos.getX(i)
+        cy += pos.getY(i)
+        cz += pos.getZ(i)
+      }
+      const inv = 1 / Math.max(1, pos.count)
+      target = this.classifier(cx * inv, cy * inv, cz * inv)
+    }
+    target.appendGeometry(g, finish)
     g.dispose()
   }
 
@@ -122,6 +144,10 @@ export class Yard {
     g.setIndex(idx)
     g.computeVertexNormals()
     this.add(g, finish)
+  }
+
+  get vertexCount() {
+    return this.xyz.length / 3
   }
 
   finish() {

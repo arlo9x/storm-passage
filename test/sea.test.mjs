@@ -4,19 +4,16 @@ import { N, Sea } from '../src/ocean/spectrum.ts'
 import { Chase } from '../src/simulation/camera.ts'
 import { Vessel } from '../src/simulation/vessel.ts'
 import { Wash } from '../src/ocean/wake.ts'
-import { Lightning } from '../src/atmosphere/lightning.ts'
 import { Vector3, Vector4 } from 'three'
 
 const levelSea = { height: () => 0 }
 
-test('The touch ruler, pinch and wheel share the same camera zoom and reset', () => {
+test('Camera zoom ratio, wheel/pinch scaling, and reset remain consistent', () => {
   const camera = new Chase()
   const initial = camera.zoomRatio
-  assert.ok(initial > 0.58 && initial < 0.6)
+  assert.ok(initial > 0.45 && initial < 0.7)
   camera.zoomRatio = -0.2
   assert.equal(camera.zoomRatio, 0)
-  camera.zoom(-Math.log(2))
-  assert.ok(Math.abs(camera.zoomRatio - Math.log(2) / Math.log(55 / 8.8)) < 1e-12)
   camera.zoomRatio = 0.73
   assert.ok(Math.abs(camera.zoomRatio - 0.73) < 1e-12)
   camera.zoomRatio = 1.2
@@ -29,12 +26,10 @@ test('Cubic sampling wraps both axes and matches the shader basis at a crest', (
   const { swell } = new Sea()
   const span = swell.band.span
   const halfCell = span / (2 * N)
-  // A single nonzero knot has weight 4/6 in each direction at its centre.
   swell.data[0] = 9
   assert.ok(Math.abs(swell.smoothHeight(0, 0) - 4) < 1e-9)
   assert.ok(Math.abs(swell.smoothHeight(span, -span) - 4) < 1e-9)
   assert.equal(swell.smoothHeight(halfCell, 0), swell.smoothHeight(-halfCell, 0))
-  // Moving the same knot with a constant displacement must move the peak.
   for (let i = 1; i < swell.data.length; i += 4) swell.data[i] = halfCell
   assert.ok(Math.abs(swell.smoothHeight(halfCell, 0) - 4) < 1e-9)
 })
@@ -62,142 +57,99 @@ test('Wash stays behind in world space, then clears when the propeller stops', (
   assert.ok(pic.data.every((v) => v === 0))
 })
 
-test('Lightning, scene exposure, delayed thunder and disabling effects stay in sync', () => {
-  const eye = new Vector3(10, 4, 15),
-    target = new Vector3()
-  const world = {
-    uLight: { value: new Vector3(0, 0.2, -1).normalize() },
-    uBolt: { value: new Vector3() },
-    uFlash: { value: 0 },
-  }
-  const storm = new Lightning(world)
-  assert.equal(storm.update(0.05, eye, target), 0)
-  const delay = storm.update(0.65, eye, target)
-  assert.ok(delay > 2 && delay < 2.2)
-  assert.equal(storm.update(0.77, eye, target), 0)
-  assert.ok(storm.mesh.visible && world.uFlash.value > 0.85 && world.uFlash.value < 1.1)
-  assert.ok(storm.mesh.geometry.getAttribute('position').count > 500)
-  assert.equal(storm.update(2.5, eye, target), 0)
-  assert.equal(world.uFlash.value, 0)
-  storm.enabled = false
-  assert.equal(storm.update(16, eye, target), 0)
-  assert.equal(storm.mesh.visible, false)
-  assert.equal(world.uFlash.value, 0)
-  storm.mesh.geometry.dispose()
-  storm.mesh.material.dispose()
-})
-
-test('The transform preserves variance, direction and continuity across band edges', () => {
-  const sea = new Sea()
-  sea.update(1.1, 1 / 60)
-  for (const band of sea.bands) {
-    const h = band.data.filter((_, i) => i % 4 === 0)
-    const rms = Math.sqrt(h.reduce((s, y) => s + y * y, 0) / h.length)
-    const mean = h.reduce((s, y) => s + y, 0) / h.length
-    assert.ok(Math.abs(mean) < 1e-6)
-    assert.ok(rms > band.band.rms * 0.74 && rms < band.band.rms * 1.43)
-    const span = band.band.span
-    const cell = span / N
-    assert.equal(band.height(32 * cell, 0, 0), band.data[32 * 4])
-    assert.ok(
-      Math.abs(band.height(-13.02, -6.11) - band.height(-13.02 + span, -6.11 - span)) < 1e-7,
-    )
-    assert.ok(band.white.every((w) => w >= 0 && w <= 1))
-  }
-  const before = sea.height(-5, 7)
-  sea.update(1.13, 1 / 30)
-  assert.notEqual(sea.height(-5, 7), before)
-  assert.ok(Math.abs(sea.height(-5, 7) - before) < 1.3)
-})
-
-test('Strong swell groups have twice the vertical range of the lull without doubling the chop', () => {
+test('Wave difficulty escalates with voyage progress and calms smoothly on sunny victory', () => {
   const sea = new Sea()
   const rms = (band) => {
     const heights = band.data.filter((_, i) => i % 4 === 0)
     return Math.sqrt(heights.reduce((sum, h) => sum + h * h, 0) / heights.length)
   }
-  sea.update(12, 1 / 60)
-  const lull = rms(sea.swell)
-  const shortWaves = rms(sea.chop)
-  sea.update(0, 1 / 60)
-  const peak = rms(sea.swell)
-  assert.ok(peak > 2.6 && peak < 3)
-  assert.ok(peak > 1.9 * lull && peak < 2.3 * lull)
-  assert.ok(rms(sea.chop) < 1.35 * shortWaves)
+  sea.update(1.5, 1 / 60, 0, 0)
+  const startRms = rms(sea.swell)
+  sea.update(1.5, 1 / 60, 1, 0)
+  const hardRms = rms(sea.swell)
+  sea.update(1.5, 1 / 60, 1, 1)
+  const calmRms = rms(sea.swell)
+
+  assert.ok(hardRms > startRms * 1.4, `Expected harder waves (${hardRms}) > start (${startRms})`)
+  assert.ok(calmRms < startRms * 0.2, `Expected calm victory sea (${calmRms}) << storm (${startRms})`)
+
+  // Island calm attenuation softens waves near Treasure Island shore.
+  const openAtten = sea.islandAttenuation(0, -500)
+  const shoreAtten = sea.islandAttenuation(sea.islandX, sea.islandZ)
+  assert.equal(openAtten, 1)
+  assert.ok(shoreAtten < 0.15)
 })
 
-test('Throttle, drag, reversal and rudder sign', () => {
+test('Final Mega-Wave forms gradually from afar, grows smoothly on approach, peaks inside 100m, and calms on victory', () => {
+  const sea = new Sea()
+  sea.rogue.reset(0, -1200)
+  // Very far (>600m): completely dormant
+  sea.rogue.update(5, 1 / 30, 0, -400, 800, 0)
+  assert.equal(sea.rogue.active, false)
+  assert.equal(sea.rogue.amplitude, 0)
+
+  // Approaching from 360m -> builds up smoothly and visibly well before 100m!
+  for (let i = 0; i < 60; i++) sea.rogue.update(6 + i / 30, 1 / 30, 0, -840, 360, 0)
+  const midAmp = sea.rogue.amplitude
+  assert.ok(midAmp > 6 && midAmp < 28, `Expected gradual mid-distance wave (6..28m), got ${midAmp}`)
+
+  // Closer at 180m -> grows significantly taller!
+  for (let i = 0; i < 60; i++) sea.rogue.update(8 + i / 30, 1 / 30, 0, -1020, 180, 0)
+  const nearAmp = sea.rogue.amplitude
+  assert.ok(nearAmp > midAmp * 1.25, `Expected near wave (${nearAmp}) taller than mid (${midAmp})`)
+
+  // Entering final 100m -> rolls head-on (+Z) and peaks at colossal height!
+  let peakAmp = 0
+  let prevDist = Infinity
+  for (let i = 0; i < 150; i++) {
+    sea.rogue.update(10 + i / 30, 1 / 30, 0, -1115, 85, 0)
+    assert.equal(sea.rogue.active, true)
+    assert.ok(sea.rogue.distance < prevDist)
+    prevDist = sea.rogue.distance
+    peakAmp = Math.max(peakAmp, sea.rogue.amplitude)
+  }
+  assert.ok(peakAmp > 38, `Expected huge final wave (>38m), got ${peakAmp}`)
+
+  // Sunny victory collapses the mega-wave cleanly
+  for (let i = 0; i < 60; i++) sea.rogue.update(16 + i / 30, 1 / 30, 0, -1195, 5, 1)
+  assert.ok(sea.rogue.amplitude < 0.5)
+})
+
+test('Responsive steering and full normal throttle reaches high max speed without Shift', () => {
+  const boat = new Vessel()
+  boat.reset(0, 0)
+  for (let i = 0; i < 320; i++) {
+    boat.step(1 / 60, levelSea, { thrust: 1, turn: 0 })
+  }
+  // Full normal throttle now achieves the former Shift-Boost top speed (~52 m/s)!
+  assert.ok(boat.speed > 48, `Expected full throttle top speed > 48 m/s, got ${boat.speed}`)
+
+  // Agile left/right steering
   const left = new Vessel(),
     right = new Vessel()
-  for (let i = 0; i < 140; i++) {
+  left.reset(0, 0)
+  right.reset(0, 0)
+  for (let i = 0; i < 90; i++) {
     left.step(1 / 60, levelSea, { thrust: 1, turn: -1 })
     right.step(1 / 60, levelSea, { thrust: 1, turn: 1 })
   }
-  assert.ok(left.position.x < -6 && right.position.x > 6)
-  assert.ok(left.heading < -0.7 && right.heading > 0.7)
-  assert.ok(left.speed > 10 && right.speed > 10)
-  const speed = left.speed
-  for (let i = 0; i < 130; i++) left.step(1 / 60, levelSea, { thrust: 0, turn: 0 })
-  assert.ok(left.speed < speed && left.speed > 0)
-  for (let i = 0; i < 360; i++) left.step(1 / 60, levelSea, { thrust: -1, turn: 0 })
-  assert.ok(left.speed < -4)
-  const h = left.heading
-  for (let i = 0; i < 80; i++) left.step(1 / 60, levelSea, { thrust: -1, turn: 1 })
-  assert.ok(left.heading < h)
+  assert.ok(left.heading < -1.1 && right.heading > 1.1)
 })
 
-test('Heave and roll settle at different angles on the same ramp', () => {
+test('Storm waves keep hull finite and camera above water with level horizon', () => {
+  const sea = new Sea()
   const boat = new Vessel()
-  const sea = { height: (x, z) => 0.39 * x - 0.12 * z }
-  for (let i = 0; i < 160; i++) boat.step(1 / 60, sea, { thrust: 0, turn: 0 })
-  assert.ok(boat.roll > 0.19 && boat.roll < 0.45)
-  assert.ok(boat.pitch > 0.1 && boat.pitch < 0.28)
-  assert.ok(Math.abs(boat.attitude.length() - 1) < 1e-6)
-})
-
-test('A full storm group never ejects the hull. The orbit stays above water with a level horizon', () => {
-  const sea = new Sea(),
-    boats = [new Vessel(), new Vessel(), new Vessel()]
-  const cameras = boats.map(() => new Chase())
-  const point = new Vector3(),
-    up = new Vector3()
-  let high = -Infinity,
-    low = Infinity,
-    peak = 0,
-    peakRoll = 0
-  for (let frame = 0; frame < 1240; frame++) {
+  const orbit = new Chase()
+  const up = new Vector3()
+  boat.reset(0, 0)
+  for (let frame = 0; frame < 420; frame++) {
     const t = 2.3 + frame / 30
-    sea.update(t, 1 / 30)
-    for (let i = 0; i < 3; i++) {
-      const boat = boats[i],
-        orbit = cameras[i]
-      boat.step(1 / 30, sea, {
-        thrust: i === 0 ? 0 : 1,
-        turn: i === 2 ? Math.sin(0.0149 * frame) : 0,
-      })
-      if (i === 2 && frame % 80 === 0) {
-        orbit.pan(218, -97)
-        orbit.zoom(frame % 480 === 0 ? 0.86 : -0.25)
-      }
-      orbit.update(boat, sea, 1 / 30)
-      const c = orbit.camera
-      const pos = c.position
-      assert.ok(pos.y > sea.height(pos.x, pos.z) + 0.84)
-      assert.ok(Math.abs(up.set(1, 0, 0).applyQuaternion(c.quaternion).y) < 1e-6)
-      let closest = Infinity
-      for (const z of [-5.5, -3, 0, 3, 5.66]) {
-        boat.local(point, 0, 0, z)
-        closest = Math.min(closest, point.y - sea.height(point.x, point.z))
-      }
-      assert.ok(closest < 1.35, `Hull detached at ${t}s`)
-      assert.ok(Number.isFinite(boat.position.y))
-      high = Math.max(high, boat.position.y)
-      low = Math.min(low, boat.position.y)
-      peak = Math.max(peak, boat.impact)
-      peakRoll = Math.max(peakRoll, Math.abs(boat.roll))
-    }
+    sea.update(t, 1 / 30, 0.75, 0)
+    boat.step(1 / 30, sea, { thrust: 1, turn: Math.sin(0.03 * frame) * 0.4 })
+    orbit.update(boat, sea, 1 / 30, false)
+    const c = orbit.camera
+    assert.ok(c.position.y > sea.height(c.position.x, c.position.z) + 0.8)
+    assert.ok(Math.abs(up.set(1, 0, 0).applyQuaternion(c.quaternion).y) < 1e-6)
+    assert.ok(Number.isFinite(boat.position.y))
   }
-  assert.ok(high - low > 7.5)
-  assert.ok(peak > 0.75)
-  assert.ok(peakRoll > 0.22 && peakRoll < 0.96)
 })

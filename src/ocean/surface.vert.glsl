@@ -8,27 +8,31 @@ varying float vChop, vLight;
 uniform vec4 uWave, uRidge;
 varying vec4 vRogue;
 
-// Same asymmetric crest and drawdown as RogueWave.height. Differentiate
-// along both axes, including the lateral curvature of the breaking lip.
-float rogue(vec2 point) {
+float islandCalm(vec2 pt) {
+  float dist = length(pt - uIsland.xy);
+  return .08 + .92 * smoothstep(uIsland.z * .82, uIsland.w, dist);
+}
+
+// Same asymmetric crest and drawdown as RogueWave.height (final 100m mega-wave).
+float rogue(vec2 point, float atten) {
   vRogue = vec4(0.);
   if (uRidge.y <= 0.) return 0.;
   vec2 n = uWave.zw, across = vec2(-n.y,n.x);
   vec2 p = point - uWave.xy;
   float s = dot(p,across);
   float t = uRidge.z;
-  vec4 a = vec4(.018*s+.4*t, .063*s-t, .025*s-.55*t, .088*s+t);
+  vec4 a = vec4(.022*s+.45*t, .068*s-t, .028*s-.55*t, .09*s+t);
   vec4 f = sin(a), g = cos(a);
-  float d = dot(p,n) - uRidge.x + 12.*f.x + 3.6*f.y;
-  float bend = .216*g.x + .2268*g.y;
-  float ridge = .96 + .092*f.z + .029*f.w;
-  float width = d<0. ? 78. : 136.;
-  vec3 pos = vec3(d,d+129.,d-212.);
-  vec3 inv = 1./vec3(width,59.,87.);
-  vec3 w = exp(-pos*pos*inv*inv) * uRidge.y;
-  vec3 terms = w * vec3(ridge,-.122,-.054);
+  float d = dot(p,n) - uRidge.x + 7.5*f.x + 2.4*f.y;
+  float bend = .165*g.x + .1632*g.y;
+  float ridge = .96 + .085*f.z + .028*f.w;
+  float width = d<0. ? 38. : 70.;
+  vec3 pos = vec3(d,d+64.,d-108.);
+  vec3 inv = 1./vec3(width,32.,48.);
+  vec3 w = exp(-pos*pos*inv*inv) * uRidge.y * atten;
+  vec3 terms = w * vec3(ridge,-.135,-.058);
   float slope = -2.*dot(terms,pos*inv*inv);
-  float crossSlope = slope*bend + w.x*(.0023*g.z+.002552*g.w);
+  float crossSlope = slope*bend + w.x*(.00238*g.z+.00252*g.w);
   vRogue = vec4(-n*slope-across*crossSlope, terms.x, d);
   return dot(terms,vec3(1.));
 }
@@ -41,9 +45,6 @@ vec3 displace(sampler2D field, vec2 uv, int channel) {
   return d;
 }
 
-// The swell grid is coarse enough that plain bilinear interpolation creates
-// visible creases at cell boundaries. Reconstruct a cubic B-spline with four
-// hardware-filtered taps, keeping the slope continuous across the crown.
 vec3 swell(vec2 uv) {
   vec2 grid = uv*128.;
   vec2 t = fract(grid), s=1.-t;
@@ -60,13 +61,15 @@ vec3 swell(vec2 uv) {
   #endif
   return v;
 }
+
 void main() {
   vec2 right = normalize(vec2(viewMatrix[0][0],viewMatrix[2][0]));
   vec2 p = cameraPosition.xz + mat2(right, vec2(-right.y,right.x)) * position.xz;
   float dist = length(position.xz);
-  vec3 large = swell(p / SPAN0);
+  float atten = islandCalm(p);
+  vec3 large = swell(p / SPAN0) * atten;
   vec2 q = p + large.xz;
-  vec3 chop = displace(uCh, q / SPAN1, 1) * (1.-smoothstep(68.,270.,dist));
+  vec3 chop = displace(uCh, q / SPAN1, 1) * (1.-smoothstep(68.,270.,dist)) * atten;
   vec2 fine = q + chop.xz;
   vec3 rip = displace(uRi, fine / SPAN2, 2) * (1.-smoothstep(5.,33.,dist));
   vec3 world = vec3(p.x,0.,p.y) + large + chop + rip;
@@ -76,11 +79,26 @@ void main() {
   float ridge = abs(local.x) - (2.0 - smoothstep(2.,6.65,-local.y)*2.);
   float bow = exp(-sq((local.y+3.45)*.35) - sq((ridge-.26)*1.57));
   float height = bow * .39 * speed + .225*wake.g + (.062 + rip.y*2.6+chop.y*.38)*wake.b;
-  // Part the water at the running hull and let severe breakers wash over it.
   float recess = (1.-smoothstep(-.4,.19,ridge)) * (1.-smoothstep(6.,6.65,abs(local.y)));
-  world.y += height - recess*.1 + rogue(world.xz);
-  // Test the path towards the break in the clouds. A low grazing light
-  // leaves neighbouring troughs in the shadow of the taller swells.
+  float spoutSurge = 0.;
+  for (int i = 0; i < 4; i++) {
+    vec4 sp = uSpouts[i];
+    if (sp.w > .001) {
+      vec2 dv = world.xz - sp.xy;
+      float r = length(dv);
+      float rad = max(1., sp.z);
+      if (r < rad * 3.8) {
+        float ang = atan(dv.y, dv.x);
+        // Strong upward suction mound & churning collar right where the vortex pulls ocean water upward!
+        float suctionCone = exp(-sq(r / (rad * .85))) * 3.6;
+        float outerRing = exp(-sq((r - rad * 1.35) / (rad * .68))) * 2.2;
+        float choppySpiral = (sin(ang * 6. + r * .38 - uTime * 5.8) * .95
+                            + cos(ang * 11. - r * .55 - uTime * 7.2) * .45) * exp(-r / (rad * 1.6));
+        spoutSurge += (suctionCone + outerRing + choppySpiral) * sp.w;
+      }
+    }
+  }
+  world.y += height - recess*.1 + rogue(world.xz, atten) + spoutSurge;
   vec2 ray = normalize(uLight.xz);
   vec2 bias = vec2(.5/128.);
   float h1=texture2D(uSw,(p+ray*4.2)/SPAN0+bias).r;
@@ -91,8 +109,8 @@ void main() {
   h2=(h2-.5)*SCALES.x;
   h3=(h3-.5)*SCALES.x;
   #endif
-  float occluder=max(max(h1-.835,h2-2.11),h3-4.28);
-  vLight=smoothstep(-1.73,.84,world.y-occluder);
+  float occluder=max(max(h1-.835,h2-2.11),h3-4.28) * atten;
+  vLight=mix(smoothstep(-1.73,.84,world.y-occluder), 1., uSunny);
   vWorld = world;
   vWater = vec4(p,q);
   vSmall = fine;

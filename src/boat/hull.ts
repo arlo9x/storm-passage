@@ -53,7 +53,19 @@ export function hull(y: Yard) {
     for (let j = 1; j < levels.length; j++) {
       const [w, h, f] = levels[j]
       const next = stations.map((z) => frame(s, z, w, h))
-      y.panel(prev, next, f, s === 1)
+      if (j <= 3) {
+        // Segment upper freeboard bulwark into bow, midship (port/stbd), and stern sections
+        // so each hull section can deform, char, and blow apart independently.
+        for (const [a, b] of [
+          [0, 12],
+          [11, 30],
+          [29, 41],
+        ]) {
+          y.panel(prev.slice(a, b), next.slice(a, b), f, s === 1)
+        }
+      } else {
+        y.panel(prev, next, f, s === 1)
+      }
       prev = next
     }
     for (const [h, r] of [
@@ -63,7 +75,17 @@ export function hull(y: Yard) {
       [0.998, 0.035],
     ]) {
       const path = stations.map((z) => frame(s, z, 0.94 + 0.06 * h, h))
-      y.wire(path, r, h === 0.998 ? steel : rubber, 54, false, 8)
+      if (h >= 0.8) {
+        for (const [a, b] of [
+          [0, 12],
+          [11, 30],
+          [29, 41],
+        ]) {
+          y.wire(path.slice(a, b), r, h === 0.998 ? steel : rubber, 18, false, 8)
+        }
+      } else {
+        y.wire(path, r, rubber, 54, false, 8)
+      }
     }
     // Visible fasteners and joins interrupt the long painted surfaces.
     for (let z = -6.25; z < 6.15; z += 0.58) {

@@ -14,8 +14,6 @@ for (let i = 0; i < N; i++) {
   twiddle[i * 2 + 1] = Math.sin((TAU * i) / N)
 }
 
-// Two complex transforms in parallel. The input is already bit reversed on
-// both axes. Omit inverse normalization because the spectrum is in metres.
 function inverseFFT(a: Float32Array, stride: number, step: number) {
   for (let half = 1; half < N; half *= 2) {
     const width = half * stride
@@ -55,8 +53,7 @@ type Band = {
   seed: number
 }
 
-// The variance is integrated explicitly, then normalized to the desired
-// significant wave height. The 1/k Jacobian converts polar density to a grid.
+// Concentrate wave energy propagating toward +Z (head-on against a vessel heading -Z to the island).
 function modesFor(band: Band) {
   const rand = randomStream(band.seed)
   const waves: number[] = []
@@ -64,9 +61,11 @@ function modesFor(band: Band) {
   const dk = TAU / span
   const wp = Math.sqrt((9.81 * TAU) / peak)
   const directional = (x: number, z: number) => {
-    const along = Math.max(0, z * 0.935 - x * 0.355)
-    const cross = Math.max(0, z * 0.46 + x * 0.888)
-    return along ** (span > 100 ? 6 : 3.7) + 0.23 * cross ** 5 + 0.012
+    // Primary head-on swell rolling from the destination (-Z) toward +Z.
+    const headOn = Math.max(0, z * 0.988 - x * 0.152)
+    // Secondary cross-sea swell to induce realistic rolling and beam-sea broaching.
+    const cross = Math.max(0, z * 0.56 + x * 0.828)
+    return headOn ** (span > 100 ? 6.5 : 4.2) + 0.18 * cross ** 5 + 0.01
   }
   let variance = 0
   for (let j = 0; j < N / 2; j++) {
@@ -131,14 +130,11 @@ export class WaveBand {
       const angle = time * m[q + 2]
       const c = Math.cos(angle) * scale
       const s = Math.sin(angle) * scale
-      // H(k,t) = h0(k)e^-iwt + conj(h0(-k))e^iwt.
       const hr = (m[q + 6] + m[q + 8]) * c + (m[q + 7] + m[q + 9]) * s
       const hi = (m[q + 7] - m[q + 9]) * c + (m[q + 8] - m[q + 6]) * s
       const x = m[q + 3]
       const z = m[q + 4]
       const compress = m[q + 5]
-      // Pack H + i Dx and Dz + i C, where C = -div(D). Each is Hermitian
-      // before packing, so the four spatial fields are all real-valued.
       a[p] = hr * (1 - x)
       a[p + 1] = hi * (1 - x)
       a[n] = hr * (1 + x)
@@ -160,8 +156,6 @@ export class WaveBand {
     }
   }
 
-  // Invert the horizontal displacement to sample a fixed world point, even
-  // on a steep wave face. Each step re-evaluates bilinear interpolation.
   height(x: number, z: number, iterations = 2) {
     const scale = N / this.band.span
     const a = this.data
@@ -192,8 +186,6 @@ export class WaveBand {
     }
   }
 
-  // Same cubic basis as swell() in the surface vertex shader. Evaluate the
-  // horizontal channels first to recover the point's material coordinates.
   smoothHeight(x: number, z: number, iterations = 3) {
     const scale = N / this.band.span
     const x0 = x * scale,
@@ -244,8 +236,6 @@ export class Sea {
     span: 318,
     minLength: 7.7,
     maxLength: 198,
-    // Taller long swells need less horizontal pull per metre of height.
-    // Keep the material grid invertible for both the hull and the camera.
     rms: 1.98,
     chop: 0.84,
     breaking: 0.324,
@@ -277,20 +267,56 @@ export class Sea {
   })
   readonly bands = [this.swell, this.chop, this.ripple]
   surge = 0
+  difficulty = 0
+  calm = 0
+  islandX = 0
+  islandZ = -1248
+  islandRadius = 48
+  calmRadius = 108
 
-  update(t: number, dt: number) {
-    // Long groups interfere on a slower period than individual breakers.
+  setIsland(x: number, z: number, radius = 48, calmRadius = 108) {
+    this.islandX = x
+    this.islandZ = z
+    this.islandRadius = radius
+    this.calmRadius = calmRadius
+  }
+
+  islandAttenuation(x: number, z: number) {
+    const dist = Math.hypot(x - this.islandX, z - this.islandZ)
+    return 0.08 + 0.92 * smooth(this.islandRadius * 0.82, this.calmRadius, dist)
+  }
+
+  update(t: number, dt: number, difficulty = 0, calm = 0) {
+    this.difficulty = clamp(difficulty, 0, 1)
+    this.calm = clamp(calm, 0, 1)
     this.surge = smooth(
       -0.83,
       0.95,
       Math.cos(t * 0.177 + 0.7) * 0.84 + Math.cos(t * 0.318 - 0.24) * 0.34,
     )
-    this.swell.update(t, dt, 0.68 + this.surge * 0.73)
-    this.chop.update(t, dt, 0.95 + this.surge * 0.18)
-    this.ripple.update(t, dt, 0.94 + this.surge * 0.12)
+    const stormScale = 0.78 + this.difficulty * 0.62
+    const swellScale = (0.68 + this.surge * 0.66) * stormScale
+    const chopScale = (0.92 + this.surge * 0.22) * (0.86 + this.difficulty * 0.52)
+    const rippleScale = (0.94 + this.surge * 0.14) * (0.9 + this.difficulty * 0.3)
+
+    // Smoothly calm the sea down to gentle sunlit ripples when victory is reached.
+    const c = this.calm
+    this.swell.update(t, dt, swellScale * (1 - c) + 0.055 * c)
+    this.chop.update(t, dt, chopScale * (1 - c) + 0.09 * c)
+    this.ripple.update(t, dt, rippleScale * (1 - c) + 0.22 * c)
   }
 
   height(x: number, z: number) {
-    return this.swell.smoothHeight(x, z) + this.chop.height(x, z, 1) + this.rogue.height(x, z)
+    const atten = this.islandAttenuation(x, z)
+    return (
+      (this.swell.smoothHeight(x, z) + this.chop.height(x, z, 1) + this.rogue.height(x, z)) * atten
+    )
+  }
+
+  slope(x: number, z: number) {
+    const e = 1.8
+    const hx = (this.height(x + e, z) - this.height(x - e, z)) / (2 * e)
+    const hz = (this.height(x, z + e) - this.height(x, z - e)) / (2 * e)
+    return { x: hx, z: hz }
   }
 }

@@ -2,7 +2,6 @@ import type { Chase } from './camera.ts'
 import { clamp } from './math.ts'
 import type { Helm } from './vessel.ts'
 
-// A finger on one control must never take over the other control or the camera.
 function drag(
   element: HTMLElement,
   move: (e: PointerEvent, bounds: DOMRect) => void,
@@ -39,7 +38,7 @@ export function touchControls(camera: Chase, unlock: () => void, wake: () => voi
   const panel = document.getElementById('touch')!
   const stick = document.getElementById('stick')!
   const track = document.getElementById('slider')!
-  const [closer, farther] = panel.querySelectorAll('button')
+  const [closer, farther] = panel.querySelectorAll('#zoom button')
   const helm: Helm = { turn: 0, thrust: 0 }
 
   const resetStick = drag(
@@ -52,7 +51,6 @@ export function touchControls(camera: Chase, unlock: () => void, wake: () => voi
       const scale = Math.min(1, radius / Math.max(1, length))
       stick.style.setProperty('--x', x * scale + 'px')
       stick.style.setProperty('--y', y * scale + 'px')
-      // Allow a thumb to rest at the centre without switching off cruise.
       const power = clamp((length - 5) / (radius - 5), 0, 1) / Math.max(1, length)
       helm.turn = x * power
       helm.thrust = -y * power

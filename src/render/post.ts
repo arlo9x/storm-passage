@@ -75,7 +75,10 @@ export class Lens {
     const flash = world.uFlash.value
     this.shadow = Math.max(flash, this.shadow * Math.exp(-dt * 2.32))
     this.iris.value = 1 / (1 + 0.265 * this.shadow)
-    this.wet.value = Math.max(world.uAxis.value.w, this.wet.value * Math.exp(-dt * 0.65))
+    const sunny = world.uSunny.value
+    this.wet.value =
+      Math.max(world.uAxis.value.w * (1 - sunny), this.wet.value * Math.exp(-dt * (0.65 + sunny * 3.5))) *
+      (1 - sunny * 0.95)
     renderer.setRenderTarget(this.frame)
     renderer.render(scene, camera)
     const uniforms = this.bloom.material.uniforms

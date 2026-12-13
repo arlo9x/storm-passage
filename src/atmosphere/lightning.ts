@@ -3,18 +3,32 @@ import {
   BufferGeometry,
   DoubleSide,
   Float32BufferAttribute,
+  Group,
   Mesh,
   ShaderMaterial,
   Vector3,
 } from 'three'
-import { randomStream, smooth, TAU } from '../simulation/math.ts'
+import { clamp, randomStream, smooth } from '../simulation/math.ts'
 import type { World } from '../render/world.ts'
 
 type Point = [number, number, number]
 
-// A spatial discharge path, subdivided perpendicular to its parent. Finer
-// filaments carry less current and attenuate at their tips.
-function channel(height: number, rand: () => number, strength: number) {
+export interface LightningTarget {
+  id: string
+  worldPos: Vector3
+  localPos: Vector3
+  weight: number
+}
+
+export interface LightningUpdateResult {
+  thunderDelay: number
+  hitPartId: string | null
+  hitWorldPos: Vector3 | null
+  hitLocalPos: Vector3 | null
+  nearMiss: boolean
+}
+
+function channel(startPt: Point, endPt: Point, rand: () => number, strength: number) {
   const coords: number[] = [],
     side: number[] = [],
     brightness: number[] = [],
@@ -25,12 +39,14 @@ function channel(height: number, rand: () => number, strength: number) {
       return
     }
     const dx = b[0] - a[0],
-      dy = b[1] - a[1]
-    const shift = (rand() + rand() - 1) * 0.312
+      dy = b[1] - a[1],
+      dz = b[2] - a[2]
+    const span = Math.hypot(dx, dy, dz)
+    const shift = (rand() + rand() - 1) * 0.24
     const center: Point = [
-      (a[0] + b[0]) * 0.5 - dy * shift,
-      (a[1] + b[1]) * 0.5 + dx * shift,
-      (a[2] + b[2]) * 0.5 + Math.hypot(dx, dy) * (rand() - 0.5) * 0.39,
+      (a[0] + b[0]) * 0.5 + (rand() - 0.5) * span * 0.28,
+      (a[1] + b[1]) * 0.5 + dx * shift * 0.25,
+      (a[2] + b[2]) * 0.5 + (rand() - 0.5) * span * 0.28,
     ]
     segment(a, center, depth - 1, points)
     segment(center, b, depth - 1, points)
@@ -45,12 +61,12 @@ function channel(height: number, rand: () => number, strength: number) {
       const dx = next[0] - prev[0],
         dy = next[1] - prev[1],
         t = i / (line.length - 1)
-      const width = size * (depth >= 7 ? 1 : 1 - 0.68 * t)
-      const norm = (0.58 + width * 1.75) / Math.max(0.00001, Math.hypot(dx, dy))
+      const width = size * (depth >= 6 ? 1 : 1 - 0.68 * t)
+      const norm = (0.36 + width * 1.4) / Math.max(0.00001, Math.hypot(dx, dy))
       for (const s of [-1, 1]) {
         coords.push(line[i][0] - s * dy * norm, line[i][1] + s * dx * norm, line[i][2])
         side.push(s)
-        brightness.push(width * (0.83 + rand() * 0.35))
+        brightness.push(width * (0.85 + rand() * 0.35))
       }
       if (i > 0) {
         const k = start + (i - 1) * 2
@@ -58,23 +74,31 @@ function channel(height: number, rand: () => number, strength: number) {
       }
     }
     for (let k = 0; k < forks; k++) {
-      const p = line[Math.floor((0.05 + rand() * 0.76) * (line.length - 1))]
+      const p = line[Math.floor((0.08 + rand() * 0.72) * (line.length - 1))]
       const sign = rand() < 0.5 ? -1 : 1
-      const span = Math.hypot(b[1] - a[1], b[0] - a[0]) * (0.18 + rand() * 0.39)
+      const span = Math.hypot(b[1] - a[1], b[0] - a[0]) * (0.18 + rand() * 0.34)
       const q: Point = [
-        p[0] + span * (0.19 + rand() * 0.97) * sign,
-        p[1] - span * rand(),
+        p[0] + span * (0.2 + rand() * 0.85) * sign,
+        p[1] - span * (0.4 + rand() * 0.6),
         p[2] + span * (rand() - 0.5),
       ]
-      branch(p, q, size * (0.18 + 0.29 * rand()), Math.max(3, depth - 2), depth >= 7 ? 3 : 0)
+      branch(p, q, size * (0.2 + 0.28 * rand()), Math.max(3, depth - 2), depth >= 6 ? 2 : 0)
     }
   }
-  const root: Point = [0, height, 0]
-  const dst: Point = [(-0.43 + rand() * 0.83) * height, -12, 9 * rand()]
-  branch(root, dst, strength, 7, 7)
-  for (const s of [-1, 1]) {
-    branch(root, [s * height * rand() * 0.81, height * (0.63 + rand() * 0.72), 11], 0.48, 6, 3)
+  branch(startPt, endPt, strength, 7, 7)
+  // Cross-plane copy rotated 90 degrees around Y so bolts look volumetric from every angle.
+  const halfVerts = coords.length / 3
+  const halfIdx = indices.length
+  for (let i = 0; i < halfVerts; i++) {
+    const x = coords[i * 3] - endPt[0]
+    const y = coords[i * 3 + 1]
+    const z = coords[i * 3 + 2] - endPt[2]
+    coords.push(endPt[0] - z, y, endPt[2] + x)
+    side.push(side[i])
+    brightness.push(brightness[i])
   }
+  for (let i = 0; i < halfIdx; i++) indices.push(indices[i] + halfVerts)
+
   const g = new BufferGeometry()
   g.setAttribute('position', new Float32BufferAttribute(coords, 3))
   g.setAttribute('side', new Float32BufferAttribute(side, 1))
@@ -84,30 +108,30 @@ function channel(height: number, rand: () => number, strength: number) {
 }
 
 function pulse(age: number) {
-  if (age < 0 || age > 1.6) return 0
-  const lead = 0.48 * smooth(0, 0.031, age) * (1 - smooth(0.043, 0.115, age))
-  const strike = Math.max(0, age - 0.108)
-  const glow = Math.exp(-4.25 * strike) * smooth(0.089, 0.117, age)
-  const echo = 0.24 * smooth(0.305, 0.343, age) * Math.exp(-6.83 * Math.max(0, age - 0.343))
+  if (age < 0 || age > 1.35) return 0
+  const lead = 0.52 * smooth(0, 0.025, age) * (1 - smooth(0.038, 0.095, age))
+  const strike = Math.max(0, age - 0.09)
+  const glow = Math.exp(-4.5 * strike) * smooth(0.075, 0.1, age)
+  const echo = 0.28 * smooth(0.26, 0.295, age) * Math.exp(-6.8 * Math.max(0, age - 0.295))
   return lead + glow + echo
 }
 
+// Frequent cinematic storm lightning visible within the camera's forward field of view,
+// with a balanced ~22% probability (plus cooldown) of directly striking a ship part.
 export class Lightning {
-  private next = 0.63
+  private nextStrike = 1.6
+  private lastShipHit = -10
   private start = -5
   private readonly random
   private readonly weather
   private readonly world: World
   private readonly boltLight = { value: 0 }
   private readonly direction = new Vector3()
-  private first = true
   private strength = 1
-  private deepStrike = false
-  private illuminate = false
-  reveal = 0
-  pressure = 0
   enabled: boolean
+  readonly group = new Group()
   readonly mesh: Mesh<BufferGeometry, ShaderMaterial>
+
   constructor(world: World, enabled = true, seed = 568) {
     this.random = randomStream(seed)
     this.weather = randomStream(seed ^ 0x73aa86f4)
@@ -134,58 +158,170 @@ export class Lightning {
         uniform float uCurrent;
         varying float vSide,vPower;
         void main(){
-          float glow=.11*exp(-4.*vSide*vSide)+2.43*exp(-50.*vSide*vSide);
-          gl_FragColor=vec4(vec3(.735,.815,1.) * glow * uCurrent * vPower,1.);
+          float glow=.14*exp(-3.6*vSide*vSide)+2.6*exp(-44.*vSide*vSide);
+          gl_FragColor=vec4(vec3(.74,.84,1.) * glow * uCurrent * vPower,1.);
         }`,
       }),
     )
     this.mesh.visible = false
-    this.mesh.renderOrder = 1
+    this.mesh.renderOrder = 4
     this.mesh.frustumCulled = false
+    this.group.add(this.mesh)
   }
 
-  update(elapsed: number, eye: Vector3, focus: Vector3, encounters = true) {
-    let thunder = 0
-    if (!this.enabled) this.deepStrike = false
-    if (!this.enabled || !encounters) this.illuminate = false
-    if (elapsed >= this.next && this.enabled) {
-      // Discharges belong to the weather. They know nothing about nearby
-      // ruins or the camera heading, and often strike behind the viewer.
-      const rand = this.weather
-      const deep = (this.deepStrike = !this.first && rand() < 0.156)
-      this.illuminate = deep && encounters
-      const azimuth = this.first ? -0.248 : rand() * TAU
-      const distance = deep ? 180 + rand() * 178 : this.first ? 726 : 456 + rand() * 519
-      const height = (deep ? 0.34 : this.first ? 0.17 : 0.145 + rand() * 0.193) * distance
-      this.mesh.position.set(
-        focus.x + distance * Math.sin(azimuth),
-        0,
-        focus.z - distance * Math.cos(azimuth),
-      )
-      this.mesh.rotation.y = -azimuth
-      this.mesh.geometry.dispose()
-      this.mesh.geometry = channel(height, this.random, distance * 0.00193)
-      this.strength = deep ? 2.24 : this.first ? 0.95 : 0.74 + rand() * 0.28
-      this.first = false
-      this.start = elapsed
-      this.next = elapsed + (deep ? 9 : 5.2) + rand() * 7.7
-      this.direction.copy(this.mesh.position)
-      this.direction.y = height
-      thunder = distance / 343
+  reset(elapsed = 0) {
+    this.nextStrike = elapsed + 1.6
+    this.lastShipHit = elapsed - 10
+    this.start = elapsed - 5
+    this.mesh.visible = false
+    this.world.uFlash.value = 0
+    this.boltLight.value = 0
+  }
+
+  private fireBolt(
+    elapsed: number,
+    cloudOrigin: Point,
+    strikeEnd: Point,
+    strength: number,
+    width: number,
+    worldAnchor: Vector3,
+  ) {
+    this.mesh.position.copy(worldAnchor)
+    this.mesh.rotation.set(0, 0, 0)
+    this.mesh.geometry.dispose()
+    this.mesh.geometry = channel(cloudOrigin, strikeEnd, this.random, width)
+    this.strength = strength
+    this.start = elapsed
+    this.direction.copy(worldAnchor).add(new Vector3(cloudOrigin[0], cloudOrigin[1], cloudOrigin[2]))
+  }
+
+  // Trigger an immediate cinematic direct lightning strike onto a specific ship target (used by Cinetour).
+  triggerDirectStrike(elapsed: number, target: LightningTarget): LightningUpdateResult {
+    const rand = this.weather
+    const height = 150 + rand() * 45
+    this.fireBolt(
+      elapsed,
+      [(rand() - 0.5) * 38, height, (rand() - 0.5) * 38],
+      [0, 0, 0],
+      2.9,
+      0.56,
+      target.worldPos,
+    )
+    this.lastShipHit = elapsed
+    this.nextStrike = elapsed + 2.4
+    return {
+      thunderDelay: 0.015,
+      hitPartId: target.id,
+      hitWorldPos: target.worldPos.clone(),
+      hitLocalPos: target.localPos.clone(),
+      nearMiss: false,
     }
+  }
+
+  update(
+    elapsed: number,
+    eye: Vector3,
+    cameraForward: Vector3,
+    boatPos: Vector3,
+    targets: LightningTarget[],
+    progress: number,
+    sunny: number,
+    allowShipHits = true,
+  ): LightningUpdateResult {
+    const out: LightningUpdateResult = {
+      thunderDelay: 0,
+      hitPartId: null,
+      hitWorldPos: null,
+      hitLocalPos: null,
+      nearMiss: false,
+    }
+
+    if (!this.enabled || sunny > 0.15) {
+      const age = elapsed - this.start
+      const p = !this.enabled ? 0 : pulse(age) * (1 - clamp(sunny * 2, 0, 1))
+      this.mesh.visible = p > 0.013
+      this.world.uFlash.value = p * this.strength
+      this.boltLight.value = p * 12
+      return out
+    }
+
+    const rand = this.weather
+    const p = clamp(progress, 0, 1)
+
+    if (elapsed >= this.nextStrike) {
+      // Balanced ship-hit chance (~22%, ramping gently to ~28% in deep storm) with a 6.5s min gap
+      // so lightning stays dramatic and dangerous without punishing the player nonstop.
+      const canHitShip = allowShipHits && targets.length > 0 && elapsed - this.lastShipHit >= 6.5
+      const hitChance = 0.21 + 0.07 * p
+      const hitsShip = canHitShip && rand() < hitChance
+
+      if (hitsShip) {
+        this.lastShipHit = elapsed
+        let totalWeight = 0
+        for (const t of targets) totalWeight += t.weight
+        let pick = rand() * totalWeight
+        let chosen = targets[0]
+        for (const t of targets) {
+          pick -= t.weight
+          if (pick <= 0) {
+            chosen = t
+            break
+          }
+        }
+        const height = 145 + rand() * 55
+        this.fireBolt(
+          elapsed,
+          [(rand() - 0.5) * 44, height, (rand() - 0.5) * 44],
+          [0, 0, 0],
+          2.65,
+          0.5,
+          chosen.worldPos,
+        )
+        out.hitPartId = chosen.id
+        out.hitWorldPos = chosen.worldPos.clone()
+        out.hitLocalPos = chosen.localPos.clone()
+        out.thunderDelay = 0.015
+      } else {
+        // Place random storm strikes inside the camera's forward field of view so players see them!
+        const horizLen = Math.hypot(cameraForward.x, cameraForward.z)
+        const fwdX = horizLen > 0.001 ? cameraForward.x / horizLen : 0
+        const fwdZ = horizLen > 0.001 ? cameraForward.z / horizLen : -1
+        const viewAngle = Math.atan2(fwdX, -fwdZ)
+        // Spread across ±34° horizontally within the camera's visible frustum.
+        const spread = (rand() - 0.5) * 1.18
+        const azimuth = viewAngle + spread
+        const distance = 62 + Math.pow(rand(), 1.15) * 420
+        const height = Math.max(105, (0.26 + rand() * 0.18) * distance)
+        const anchor = new Vector3(
+          boatPos.x + distance * Math.sin(azimuth),
+          0,
+          boatPos.z - distance * Math.cos(azimuth),
+        )
+        this.fireBolt(
+          elapsed,
+          [(rand() - 0.5) * 62, height, (rand() - 0.5) * 62],
+          [0, -10, 0],
+          distance < 130 ? 1.75 : 1.05 + rand() * 0.45,
+          Math.max(0.38, distance * 0.0019),
+          anchor,
+        )
+        out.nearMiss = distance < 95
+        out.thunderDelay = Math.max(0.05, distance / 343)
+      }
+
+      // Lively lightning cadence across the stormy horizon (1.6s–3.9s early -> 1.2s–2.8s late).
+      const minGap = 1.6 - 0.4 * p
+      const spanGap = 2.3 - 0.7 * p
+      this.nextStrike = elapsed + minGap + rand() * spanGap
+    }
+
     const age = elapsed - this.start
-    this.reveal = this.illuminate ? smooth(0.015, 0.23, age) * (1 - smooth(1.8, 4.34, age)) : 0
-    this.pressure = this.illuminate ? smooth(0, 0.35, age) * (1 - smooth(1.7, 5.4, age)) : 0
-    const power = !this.enabled
-      ? 0
-      : this.deepStrike
-        ? smooth(0, 0.055, age) * Math.exp(-2.94 * Math.max(0, age - 0.105))
-        : pulse(age)
+    const power = pulse(age)
     if (power > 0) this.world.uBolt.value.copy(this.direction).sub(eye).normalize()
     else this.world.uBolt.value.copy(this.world.uLight.value)
     this.mesh.visible = power > 0.013
-    this.world.uFlash.value = power * this.strength * 1.02
-    this.boltLight.value = power * 12.4
-    return thunder
+    this.world.uFlash.value = power * this.strength * 1.05
+    this.boltLight.value = power * 13.5
+    return out
   }
 }

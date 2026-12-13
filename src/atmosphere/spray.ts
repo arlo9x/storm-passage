@@ -125,6 +125,49 @@ export class Spray {
     this.impacts.fill(0)
   }
 
+  burstSplash(pos: Vector3, power: number, t: number) {
+    const rand = this.random
+    const intensity = Math.min(2.4, Math.max(0.4, power))
+    const plumes = Math.floor(42 * intensity * this.detail)
+    for (let i = 0; i < plumes; i++) {
+      const a = rand() * TAU
+      const spd = (3.5 + rand() * 11) * intensity
+      this.cloud.emit(
+        pos.x + (rand() - 0.5) * 3.2,
+        pos.y + rand() * 0.8,
+        pos.z + (rand() - 0.5) * 3.2,
+        t,
+        Math.cos(a) * spd,
+        (6 + rand() * 14) * intensity,
+        Math.sin(a) * spd,
+        1.1 + rand() * 0.9,
+        2.2 + rand() * 3.8 * intensity,
+        0.75 + rand() * 0.45,
+        rand() * 2 - 1,
+        0.35 + rand() * 0.4,
+      )
+    }
+    const droplets = Math.floor(420 * intensity * this.detail)
+    for (let i = 0; i < droplets; i++) {
+      const a = rand() * TAU
+      const spd = (5 + rand() * 16) * intensity
+      this.drops.emit(
+        pos.x + (rand() - 0.5) * 3.8,
+        pos.y + rand() * 1.2,
+        pos.z + (rand() - 0.5) * 3.8,
+        t,
+        Math.cos(a) * spd,
+        (8 + rand() * 19) * intensity,
+        Math.sin(a) * spd,
+        0.95 + rand() * 0.85,
+        0.015 + rand() * 0.045,
+        0.72,
+        0,
+        0.25 + rand() * 0.45,
+      )
+    }
+  }
+
   private crest(sea: Sea, t: number, dt: number, eye: Vector3) {
     const r = sea.rogue
     if (r.amplitude < 4) return
@@ -210,9 +253,10 @@ export class Spray {
     }
   }
 
-  private rainHits(boat: Vessel, sea: Sea, eye: Vector3, time: number, dt: number) {
+  private rainHits(boat: Vessel, sea: Sea, eye: Vector3, time: number, dt: number, rainDensity: number) {
+    if (rainDensity <= 0.02) return
     const rand = this.drizzle
-    const count = Math.floor((1210 + 524 * sea.surge) * dt * this.detail + rand())
+    const count = Math.floor((1210 + 524 * sea.surge) * rainDensity * dt * this.detail + rand())
     const p = this.pt
     for (let i = 0; i < count; i++) {
       const deck = rand() < 0.074
@@ -248,7 +292,7 @@ export class Spray {
     }
   }
 
-  update(boat: Vessel, sea: Sea, eye: Vector3, t: number, dt: number) {
+  update(boat: Vessel, sea: Sea, eye: Vector3, t: number, dt: number, rainDensity = 1) {
     const rand = this.random
     const cs = Math.cos(boat.heading),
       sn = Math.sin(boat.heading)
@@ -375,7 +419,7 @@ export class Spray {
     }
     this.breakers(sea, t, dt, eye)
     this.crest(sea, t, dt, eye)
-    this.rainHits(boat, sea, eye, t, dt)
+    this.rainHits(boat, sea, eye, t, dt, rainDensity)
     this.drops.flush()
     this.cloud.flush()
   }

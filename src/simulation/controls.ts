@@ -5,51 +5,6 @@ import type { Helm } from './vessel.ts'
 import type { StormAudio } from '../atmosphere/audio.ts'
 import type { Lightning } from '../atmosphere/lightning.ts'
 
-let messageTimer = 0
-export function notify(text: string, duration = 1800) {
-  const notice = document.getElementById('notice')!
-  clearTimeout(messageTimer)
-  notice.innerText = text
-  notice.classList.toggle('visible', Boolean(text))
-  if (duration) messageTimer = window.setTimeout(() => notice.classList.remove('visible'), duration)
-}
-
-const instructions = [
-  'W Accelerate · S Slow down or reverse · A / D Steer',
-  'Drag to look around · Scroll to zoom · R Reset view',
-  'Double-click for free look · Esc Release mouse',
-  'Space Pause · M Sound · L Lightning',
-  'E Rare encounters · F Fullscreen · H Close help',
-].join('\n')
-const encountersKey = 'storm-passage.encounters'
-
-export function initialEncounters(options: URLSearchParams) {
-  const override = options.get('event')
-  if (override === 'off' || override === 'on') return override === 'on'
-  try {
-    return localStorage.getItem(encountersKey) !== 'off'
-  } catch {
-    return true
-  }
-}
-
-function saveEncounters(enabled: boolean) {
-  try {
-    localStorage.setItem(encountersKey, enabled ? 'on' : 'off')
-  } catch {
-    // Storage can be blocked on private or offline pages.
-  }
-  const url = new URL(location.href)
-  if (!url.searchParams.has('event')) return
-  // A deliberate in-game choice supersedes the incoming link.
-  url.searchParams.delete('event')
-  try {
-    history.replaceState(history.state, '', url)
-  } catch {
-    // Some browsers disallow changing file URLs.
-  }
-}
-
 type Pointer = { x: number; y: number }
 
 export class Controls {
@@ -59,52 +14,21 @@ export class Controls {
   private readonly touch?: ReturnType<typeof touchControls>
   private hidden = false
   private stopped = false
-  private help = false
   private drawUntil = 0
   private lastCursor = 0
-
-  private readonly encounterSwitch = document.querySelector<HTMLInputElement>('#encounters')!
-
-  get encounters() {
-    return this.encounterSwitch.checked
-  }
 
   constructor(
     canvas: HTMLCanvasElement,
     camera: Chase,
     sound: StormAudio,
     storm: Lightning,
-    encounters: boolean,
   ) {
     const wake = () => {
       this.drawUntil = performance.now() + 690
       canvas.classList.remove('idle')
       clearTimeout(this.lastCursor)
-      this.lastCursor = window.setTimeout(() => canvas.classList.add('idle'), 2000)
+      this.lastCursor = window.setTimeout(() => canvas.classList.add('idle'), 2400)
     }
-    const settings = document.getElementById('settings')!
-    const button = document.getElementById('settings-button')!
-    const panel = document.getElementById('settings-panel')!
-    const showSettings = (open: boolean) => {
-      panel.hidden = !open
-      button.setAttribute('aria-expanded', String(open))
-    }
-    button.addEventListener('click', () => {
-      showSettings(panel.hidden)
-      if (panel.hidden) canvas.focus({ preventScroll: true })
-    })
-    const dismiss = (event: Event) => {
-      if (!panel.hidden && !settings.contains(event.target as Node)) showSettings(false)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    document.addEventListener('focusin', dismiss)
-    this.encounterSwitch.checked = encounters
-    const changed = () => {
-      saveEncounters(this.encounters)
-      wake()
-      if (panel.hidden) notify(this.encounters ? 'Rare encounters on' : 'Rare encounters off')
-    }
-    this.encounterSwitch.addEventListener('change', changed)
     wake()
     if (
       matchMedia('(pointer: coarse)').matches ||
@@ -132,12 +56,6 @@ export class Controls {
     window.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.code
-      if (key === 'Space' && settings.contains(event.target as Node)) return
-      if (key === 'Escape' && !panel.hidden) {
-        showSettings(false)
-        canvas.focus({ preventScroll: true })
-        return
-      }
       if (
         ![
           'KeyW',
@@ -146,8 +64,6 @@ export class Controls {
           'KeyD',
           'KeyR',
           'KeyF',
-          'KeyH',
-          'KeyE',
           'KeyL',
           'KeyM',
           'Space',
@@ -163,42 +79,24 @@ export class Controls {
       this.keys.add(key)
       if (event.repeat) return
       wake()
-      if (key !== 'KeyM' && key !== 'Escape' && key !== 'KeyE') sound.unlock()
-      if (key !== 'KeyH') {
-        if (this.help) notify('')
-        this.help = false
-      }
+      if (key !== 'KeyM' && key !== 'Escape') sound.unlock()
       switch (key) {
-        case 'KeyE':
-          this.encounterSwitch.checked = !this.encounters
-          changed()
-          break
-        case 'KeyH':
-          this.help = !this.help
-          notify(this.help ? instructions : '', 0)
-          break
         case 'KeyF':
           if (document.fullscreenElement) void document.exitFullscreen()
-          else if (document.fullscreenEnabled)
-            void document.documentElement
-              .requestFullscreen()
-              .catch(() => notify('Fullscreen is unavailable.'))
-          else notify('Use your browser’s fullscreen mode.')
+          else if (document.fullscreenEnabled) void document.documentElement.requestFullscreen().catch(() => {})
           break
         case 'KeyR':
           resetCamera()
           break
         case 'KeyM':
-          notify(sound.toggle() ? 'Sound on' : 'Sound off')
+          sound.toggle()
           break
         case 'KeyL':
           storm.enabled = !storm.enabled
-          notify(storm.enabled ? 'Lightning on' : 'Lightning off')
           break
         case 'Space':
           this.stopped = !this.stopped
           sound.pause(this.paused)
-          notify(this.stopped ? 'Paused · Press Space to resume' : '')
           break
       }
     })
@@ -264,6 +162,10 @@ export class Controls {
   }
   get needsDraw() {
     return !this.paused || performance.now() < this.drawUntil
+  }
+
+  unpause() {
+    this.stopped = false
   }
 
   sample() {

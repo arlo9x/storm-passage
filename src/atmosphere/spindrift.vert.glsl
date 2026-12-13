@@ -14,7 +14,7 @@ void main() {
   float windage = appearance.w;
   float drag = 1.32*windage + .16;
   float elapsed = (1.-exp(-age*drag))/drag;
-  vec3 breeze = vec3(-6.4,-.41,6.8);
+  vec3 breeze = uWind;
   vec3 p = position + elapsed * flight.xyz + (age-elapsed)*breeze;
   p.y -= (4.905-windage*1.68)*age*age;
   vec4 cam = viewMatrix*vec4(p,1.);
@@ -32,8 +32,12 @@ void main() {
   alpha *= smoothstep(1.25,3.4,dist)*(1.-smoothstep(88.,145.,dist/extent));
   float seed=fract(sin(appearance.z*165.31)*17.234);
   float bright = (.156+.145*smoothstep(.28,5.2,p.y-uHull.y)+.13*windage)*(.62+seed*.81);
-  float lamp = exp(-.63*length(p-uStern)) + .47*exp(-.67*length(p-uDeckR)) + .47*exp(-.67*length(p-uDeckL));
-  vec3 color = bright * vec3(.64,.777,1.) + uFlash*whiteFlash*.326 + incandescent*lamp*.39;
+  float lamp = exp(-.63*length(p-uStern))*max(uLightState.z,uLightState.w)
+             + .47*exp(-.67*length(p-uDeckR))*uLightState.w
+             + .47*exp(-.67*length(p-uDeckL))*uLightState.z;
+  vec3 baseTint = mix(vec3(.64,.777,1.), vec3(1.05,1.02,.96), uSunny);
+  vec3 color = bright * baseTint * (1. + uSunny * 1.45) + uFlash*whiteFlash*.326 + incandescent*lamp*.39*(1.-uSunny*.8);
+  color += vec3(1.1,.45,.1) * uFirePower * exp(-.45*length(p-uFirePos));
   color += searchColor*searchlight(p)*.56;
   #ifndef PLUME
     color *= 1.46+windage*.54;

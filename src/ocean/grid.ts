@@ -22,23 +22,19 @@ import common from '../render/common.glsl?raw'
 import vertex from './surface.vert.glsl?raw'
 import fragment from './surface.frag.glsl?raw'
 
-// Fade the finite wash smoothly on both displaced geometry and foam. Otherwise
-// clamped samples can leave a straight band from the last texel to the horizon.
 const wake = `
 vec3 wakeField(sampler2D field, vec2 uv) {
   vec2 d = abs(uv - .5);
   return texture2D(field,uv).rgb * (1.-smoothstep(.402,.497,max(d.x,d.y)));
 }`
 
-// A horizon-reaching polar clipmap, with more azimuthal samples towards the lens.
-// Its low density rear portion also covers near-vertical orbit camera angles.
 function polarGrid(slices: number, rings: number) {
   const geometry = new BufferGeometry()
   const coords: number[] = []
   const indices: number[] = []
   for (let j = 0; j <= rings; j++) {
     const t = j / rings
-    const r = 29 * t + 47 * t * t + 1420 * t ** 9
+    const r = 29 * t + 47 * t * t + 1650 * t ** 9
     for (let i = 0; i <= slices; i++) {
       const u = (2 * i) / slices - 1
       const theta = u * (1.59 + (Math.PI - 1.59) * u ** 6)
@@ -88,7 +84,7 @@ function makeBand(b: WaveBand, linear: boolean, hdr: boolean) {
     generateMipmaps: true,
   })
   const span = b.band.span
-  const scale = b.band.rms * 12
+  const scale = b.band.rms * 16
   const pass = fullScreen(derivative, {
     field: { value: displacement },
     spacing: { value: span / N / (linear ? 1 : scale) },
@@ -150,6 +146,12 @@ export class Ocean {
     const r = this.sea.rogue
     this.world.uWave.value.set(r.x, r.z, r.nx, r.nz)
     this.world.uRidge.value.set(r.distance, r.amplitude, r.phase, 0)
+    this.world.uIsland.value.set(
+      this.sea.islandX,
+      this.sea.islandZ,
+      this.sea.islandRadius,
+      this.sea.calmRadius,
+    )
     this.wash.update(t, boat, this.world)
     for (const band of this.bands) band.upload(renderer)
   }

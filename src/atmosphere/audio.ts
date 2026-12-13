@@ -1,7 +1,6 @@
 import { Vector3, type Camera } from 'three'
 import { clamp, randomStream, smooth } from '../simulation/math.ts'
 import type { Vessel } from '../simulation/vessel.ts'
-import type { Encounters } from '../simulation/encounters.ts'
 
 type Noise = {
   filter: BiquadFilterNode
@@ -9,8 +8,16 @@ type Noise = {
   source: AudioBufferSourceNode
 }
 
-// All audio is generated locally. Stereo, slightly offset beds prevent
-// the surf and the rain occupying the same space as the motor and thunder.
+export interface AudioState {
+  storm: number
+  rainDensity: number
+  gustStrength: number
+  megaWaveRumble: number
+  vortexIntensity: number
+  fireIntensity: number
+  sunny: number
+}
+
 class Mixer {
   readonly context: AudioContext
   private readonly master: GainNode
@@ -21,9 +28,8 @@ class Mixer {
   private readonly wash: Noise
   private readonly hiss: Noise
   private readonly undertow: Noise
-  private readonly distant: GainNode
-  private readonly calls: OscillatorNode[] = []
-  private readonly below: StereoPannerNode
+  private readonly vortex: Noise
+  private readonly fireCrack: Noise
   private readonly motor: GainNode
   private readonly bow: StereoPannerNode
   private readonly stern: StereoPannerNode
@@ -33,10 +39,9 @@ class Mixer {
   private readonly harmonics: OscillatorNode[] = []
   private readonly rand = randomStream(952)
   private lastImpact = -2
+
   constructor() {
     const ctx = (this.context = new AudioContext({ latencyHint: 'interactive' }))
-    // Opening the system device can take hundreds of milliseconds. Prepare it
-    // alongside the textures, but leave every source stopped until a gesture.
     if (ctx.state === 'running') void ctx.suspend()
     this.master = ctx.createGain()
     const limiter = ctx.createDynamicsCompressor()
@@ -50,8 +55,8 @@ class Mixer {
     this.bow = ctx.createStereoPanner()
     this.stern = ctx.createStereoPanner()
     this.sky = ctx.createStereoPanner()
-    this.below = ctx.createStereoPanner()
-    for (const source of [this.bow, this.stern, this.sky, this.below]) source.connect(this.master)
+    for (const source of [this.bow, this.stern, this.sky]) source.connect(this.master)
+
     this.dry = ctx.createBuffer(2, ctx.sampleRate * 6, ctx.sampleRate)
     this.rumble = ctx.createBuffer(2, ctx.sampleRate * 6, ctx.sampleRate)
     for (let ch = 0; ch < 2; ch++) {
@@ -63,25 +68,18 @@ class Mixer {
         last = last * 0.988 + white[i] * 0.069
         brown[i] = last
       }
-      // Cross-fade the wrap point for the low-frequency layer.
       const jump = brown[brown.length - 1] - brown[0]
       for (let i = 0; i < 256; i++) brown[i] += jump * (1 - i / 256) ** 2
     }
+
     this.rain = this.noise(this.dry, 4210, 'bandpass', 0.52)
     this.gust = this.noise(this.rumble, 340, 'bandpass', 1.08)
     this.wash = this.noise(this.rumble, 114, 'lowpass', 0.7, this.stern)
     this.hiss = this.noise(this.dry, 1170, 'bandpass', 0.82, this.bow)
     this.undertow = this.noise(this.rumble, 77, 'lowpass', 1.14)
-    this.distant = ctx.createGain()
-    this.distant.gain.value = 0
-    this.distant.connect(this.below)
-    for (const gain of [1, 0.51, 0.14]) {
-      const osc = ctx.createOscillator()
-      const level = ctx.createGain()
-      level.gain.value = gain
-      osc.connect(level).connect(this.distant)
-      this.calls.push(osc)
-    }
+    this.vortex = this.noise(this.rumble, 210, 'bandpass', 1.6)
+    this.fireCrack = this.noise(this.dry, 1650, 'bandpass', 1.4, this.bow)
+
     this.motor = ctx.createGain()
     this.motor.gain.value = 0
     this.motor.connect(this.stern)
@@ -96,10 +94,17 @@ class Mixer {
   }
 
   start() {
-    for (const bed of [this.rain, this.gust, this.wash, this.hiss, this.undertow])
+    for (const bed of [
+      this.rain,
+      this.gust,
+      this.wash,
+      this.hiss,
+      this.undertow,
+      this.vortex,
+      this.fireCrack,
+    ])
       bed.source.start(0, this.rand() * 5)
     for (const osc of this.harmonics) osc.start()
-    for (const osc of this.calls) osc.start()
   }
 
   private noise(
@@ -123,7 +128,7 @@ class Mixer {
     return { filter, gain, source }
   }
 
-  private hit(
+  hit(
     when: number,
     volume: number,
     frequency: number,
@@ -138,12 +143,12 @@ class Mixer {
       1.1,
       bus,
     )
-    const peak = when + Math.min(0.102, decay * 0.053)
+    const peak = when + Math.min(0.08, decay * 0.05)
     gain.gain.setValueAtTime(0.00001, when)
-    gain.gain.exponentialRampToValueAtTime(volume, peak)
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), peak)
     gain.gain.exponentialRampToValueAtTime(0.0001, when + decay)
     filter.frequency.setValueAtTime(frequency, peak)
-    filter.frequency.exponentialRampToValueAtTime(frequency * 0.41, when + decay)
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, frequency * 0.38), when + decay)
     source.playbackRate.value = 0.77 + this.rand() * 0.31
     source.start(when, this.rand() * 5)
     source.stop(when + decay + 0.1)
@@ -154,40 +159,73 @@ class Mixer {
     }
   }
 
+  playExplosion(intensity: number) {
+    const now = this.context.currentTime
+    const s = clamp(intensity, 0.4, 2)
+    this.hit(now, 1.35 * s, 220, 1.65, false, this.bow)
+    this.hit(now, 0.95 * s, 2600, 0.72, true, this.bow)
+    this.hit(now + 0.06, 0.85 * s, 95, 2.2, false, this.master)
+  }
+
+  playSplashdown(intensity: number) {
+    const now = this.context.currentTime
+    const s = clamp(intensity, 0.5, 2)
+    this.hit(now, 1.45 * s, 145, 1.9, false, this.bow)
+    this.hit(now + 0.02, 1.1 * s, 3200, 1.45, true, this.bow)
+    this.hit(now + 0.09, 0.95 * s, 85, 2.4, false, this.master)
+  }
+
+  playVictory() {
+    const ctx = this.context
+    const now = ctx.currentTime
+    // Warm sunlit major 9th chord swell celebrating arrival at Treasure Island.
+    const freqs = [261.63, 329.63, 392.0, 493.88, 587.33]
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine'
+      osc.frequency.value = freqs[i]
+      const start = now + i * 0.09
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(0.065, start + 0.45)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 3.4)
+      osc.connect(gain).connect(this.master)
+      osc.start(start)
+      osc.stop(start + 3.5)
+      osc.onended = () => {
+        osc.disconnect()
+        gain.disconnect()
+      }
+    }
+  }
+
   update(
     t: number,
     boat: Vessel,
-    storm: number,
+    state: AudioState,
     thunder: boolean,
     camera: Camera,
     strike: Vector3,
-    event: Encounters,
-    pressure: number,
   ) {
     const now = this.context.currentTime
-    // Project the bow, engine and the last flash onto the listener's right
-    // vector. Only the sources attached to the hull fall off with zoom.
     const ear = camera.position
     const right = this.right.set(1, 0, 0).applyQuaternion(camera.quaternion)
     const delta = this.offset
-    // A distant descending call follows the same world-space track as the
-    // animal. Keep the pressure wave separate from the engine and thunder.
-    const { whale, rumble } = event
-    const abyss = pressure > 0
-    this.undertow.gain.gain.setTargetAtTime(0.79 * pressure + 0.64 * rumble, now, 0.16)
-    this.undertow.filter.frequency.setTargetAtTime(abyss ? 64 : 74 + rumble * 98, now, 0.21)
-    if (whale.visibility > 0) {
-      delta.copy(whale.center).sub(ear)
-      this.below.pan.setTargetAtTime(delta.normalize().dot(right) * 0.84, now, 0.19)
-      const age = t % 17.3
-      const pitch =
-        77 - 26 * smooth(3.2, 9.7, age) + 3.6 * Math.sin(1.1 * age) + 0.61 * Math.sin(11.1 * age)
-      const call = smooth(1.9, 4.7, age) * (1 - smooth(6.4, 11.2, age))
-      for (const [i, osc] of this.calls.entries()) {
-        osc.frequency.setTargetAtTime(pitch * (i + 1) + i * 0.84, now, 0.093)
-      }
-      this.distant.gain.setTargetAtTime(0.059 * call * whale.visibility, now, 0.29)
-    } else this.distant.gain.setTargetAtTime(0, now, 0.13)
+    const calm = clamp(state.sunny, 0, 1)
+    const stormActive = 1 - calm
+
+    // Final mega-wave deep roar.
+    this.undertow.gain.gain.setTargetAtTime(0.75 * state.megaWaveRumble * stormActive, now, 0.16)
+    this.undertow.filter.frequency.setTargetAtTime(72 + state.megaWaveRumble * 115, now, 0.21)
+
+    // Waterspout roaring vortex wind.
+    const vx = clamp(state.vortexIntensity, 0, 1) * stormActive
+    this.vortex.gain.gain.setTargetAtTime(0.68 * vx, now, 0.14)
+    this.vortex.filter.frequency.setTargetAtTime(160 + 480 * vx, now, 0.16)
+
+    // Onboard fire crackling.
+    this.fireCrack.gain.gain.setTargetAtTime(0.14 * clamp(state.fireIntensity, 0, 1) * stormActive, now, 0.18)
+
     boat.local(delta, 0, 0.85, -5.4).sub(ear)
     const front = clamp(32 / (10 + delta.length()), 0.39, 1.54)
     this.bow.pan.setTargetAtTime(clamp(delta.normalize().dot(right) * 1.72, -0.81, 0.81), now, 0.081)
@@ -200,46 +238,58 @@ class Mixer {
         now,
         0.015,
       )
-    const speed = smooth(0, 12, Math.abs(boat.speed))
+
+    const speed = smooth(0, 28, Math.abs(boat.speed))
     const thrust = Math.abs(boat.throttle)
+    const boost = boat.boostLevel
     const impact = boat.impact
     const wave = clamp(0.08 * Math.abs(boat.heaveVelocity), 0, 1)
     const wind =
-      0.48 +
-      0.21 * storm +
-      0.15 * Math.sin(t * 0.77) +
-      0.09 * Math.sin(t * 1.91) +
-      0.09 * wave +
-      0.54 * rumble
-    this.rain.gain.gain.setTargetAtTime(0.059 + 0.075 * wind, now, 0.26)
-    this.gust.gain.gain.setTargetAtTime(0.18 + 0.25 * wind, now, 0.44)
-    this.gust.filter.frequency.setTargetAtTime(132 + 487 * wind, now, 0.39)
-    this.wash.gain.gain.setTargetAtTime((0.24 + 0.27 * wave + 0.29 * impact) * rear, now, 0.157)
+      (0.45 +
+        0.28 * state.storm +
+        0.42 * state.gustStrength +
+        0.12 * Math.sin(t * 0.77) +
+        0.09 * wave +
+        0.54 * state.megaWaveRumble) *
+      stormActive
+
+    this.rain.gain.gain.setTargetAtTime((0.05 + 0.085 * state.rainDensity) * stormActive, now, 0.24)
+    this.gust.gain.gain.setTargetAtTime(0.14 * wind + 0.24 * state.gustStrength * stormActive, now, 0.35)
+    this.gust.filter.frequency.setTargetAtTime(140 + 520 * wind, now, 0.35)
+    this.wash.gain.gain.setTargetAtTime(
+      ((0.22 + 0.28 * wave + 0.29 * impact + 0.22 * boost) * stormActive + 0.06 * calm) * rear,
+      now,
+      0.16,
+    )
     this.hiss.gain.gain.setTargetAtTime(
-      (0.041 + 0.226 * impact + 0.11 * speed * boat.bowContact) * front,
+      ((0.04 + 0.24 * impact + 0.14 * speed * boat.bowContact) * stormActive + 0.025 * calm) * front,
       now,
       0.095,
     )
-    this.hiss.filter.frequency.setTargetAtTime(980 + 1221 * impact + speed * 414, now, 0.095)
-    const hz = 31 + thrust * 29 + speed * 9 + Math.sin(t * 9) * 0.34
-    this.motor.gain.setTargetAtTime((0.052 + speed * 0.052 + thrust * 0.058) * rear, now, 0.21)
+    this.hiss.filter.frequency.setTargetAtTime(980 + 1221 * impact + speed * 520 + boost * 480, now, 0.095)
+
+    // Engine harmonics roar higher and louder during Shift Boost!
+    const hz = 32 + thrust * 31 + speed * 12 + boost * 24 + Math.sin(t * 9) * 0.34
+    const motorVol = (0.048 + speed * 0.055 + thrust * 0.06 + boost * 0.085) * (1 - calm * 0.75) * rear
+    this.motor.gain.setTargetAtTime(motorVol, now, 0.15)
     for (let i = 0; i < this.harmonics.length; i++) {
-      this.harmonics[i].frequency.setTargetAtTime(hz * (i + 1) + i * 0.263, now, 0.28)
+      this.harmonics[i].frequency.setTargetAtTime(hz * (i + 1) + i * 0.263, now, 0.2)
     }
-    if (boat.slam > 0.265 && t - this.lastImpact > 0.51) {
+
+    if (boat.slam > 0.265 && t - this.lastImpact > 0.48 && calm < 0.3) {
       this.lastImpact = t
       this.hit(now, 0.64 * boat.slam * front, 155, 1.18, false, this.bow)
       this.hit(now + 0.032, 0.47 * boat.slam * front, 2461, 1.98, true, this.bow)
     }
-    if (thunder) {
+    if (thunder && calm < 0.3) {
       this.hit(now, 1.31, 190, 2.1)
       this.hit(now + 0.048, 0.48, 1147, 1.46, true)
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 8; i++) {
         this.hit(
-          now + 0.16 + i * 0.297 + this.rand() * 0.17,
-          (1 - i * 0.075) * 1.38,
+          now + 0.16 + i * 0.28 + this.rand() * 0.16,
+          (1 - i * 0.085) * 1.32,
           59 + this.rand() * 62,
-          2.17 + this.rand() * 3.8,
+          2.0 + this.rand() * 3.4,
         )
       }
     }
@@ -268,8 +318,7 @@ export class StormAudio {
     try {
       this.mix ??= new Mixer()
     } catch {
-      // Some browsers only allow creating an audio device from user input.
-      // A failed sound device should never prevent navigation.
+      // Ignore audio initialization failure when blocked before user gesture.
     }
   }
 
@@ -283,16 +332,31 @@ export class StormAudio {
     }
     this.sync()
   }
+
   toggle() {
     this.muted = !this.muted
     this.unlock()
     this.sync()
     return !this.muted
   }
+
   pause(value: boolean) {
     this.paused = value
     this.sync()
   }
+
+  playExplosion(intensity = 1) {
+    if (this.started && !this.paused && !this.muted) this.mix?.playExplosion(intensity)
+  }
+
+  playSplashdown(intensity = 1) {
+    if (this.started && !this.paused && !this.muted) this.mix?.playSplashdown(intensity)
+  }
+
+  playVictory() {
+    if (this.started && !this.paused && !this.muted) this.mix?.playVictory()
+  }
+
   private sync() {
     if (!this.mix || !this.started) return
     const active = !this.paused && !this.muted
@@ -303,22 +367,19 @@ export class StormAudio {
     if (this.paused && this.mix.context.state === 'running') void this.mix.context.suspend()
     if (!this.paused && this.mix.context.state !== 'running') void this.mix.context.resume()
   }
+
   update(
     t: number,
     boat: Vessel,
-    weather: number,
+    state: AudioState,
     delay: number,
     camera: Camera,
     strike: Vector3,
-    event: Encounters,
-    pressure: number,
   ) {
-    // The user may unlock audio between a flash and its delayed arrival.
-    // Simulation time also preserves the delay while the game is paused.
-    if (delay > 0) this.nextThunder = t + delay
+    if (delay > 0) this.nextThunder = Math.min(this.nextThunder, t + delay)
     const thunder = t >= this.nextThunder
     if (thunder) this.nextThunder = Infinity
     if (this.started && !this.paused)
-      this.mix?.update(t, boat, weather, thunder, camera, strike, event, pressure)
+      this.mix?.update(t, boat, state, thunder, camera, strike)
   }
 }
