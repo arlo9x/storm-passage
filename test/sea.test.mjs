@@ -73,11 +73,12 @@ test('Wave difficulty escalates with voyage progress and calms smoothly on sunny
   assert.ok(hardRms > startRms * 1.4, `Expected harder waves (${hardRms}) > start (${startRms})`)
   assert.ok(calmRms < startRms * 0.2, `Expected calm victory sea (${calmRms}) << storm (${startRms})`)
 
-  // Island calm attenuation softens waves near Treasure Island shore.
-  const openAtten = sea.islandAttenuation(0, -500)
-  const shoreAtten = sea.islandAttenuation(sea.islandX, sea.islandZ)
-  assert.equal(openAtten, 1)
-  assert.ok(shoreAtten < 0.15)
+  // Monster breach zone coordinates update cleanly without flattening storm waves.
+  sea.setMonster(12, -1210, 44, 1.4)
+  assert.equal(sea.monsterX, 12)
+  assert.equal(sea.monsterZ, -1210)
+  assert.equal(sea.monsterRadius, 44)
+  assert.equal(sea.monsterBoil, 1.4)
 })
 
 test('Final Mega-Wave forms gradually from afar, grows smoothly on approach, peaks inside 100m, and calms on victory', () => {
@@ -146,7 +147,7 @@ test('Storm waves keep hull finite and camera above water with level horizon', (
     const t = 2.3 + frame / 30
     sea.update(t, 1 / 30, 0.75, 0)
     boat.step(1 / 30, sea, { thrust: 1, turn: Math.sin(0.03 * frame) * 0.4 })
-    orbit.update(boat, sea, 1 / 30, false)
+    orbit.update(boat, sea, 1 / 30, null)
     const c = orbit.camera
     assert.ok(c.position.y > sea.height(c.position.x, c.position.z) + 0.8)
     assert.ok(Math.abs(up.set(1, 0, 0).applyQuaternion(c.quaternion).y) < 1e-6)

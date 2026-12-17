@@ -269,21 +269,16 @@ export class Sea {
   surge = 0
   difficulty = 0
   calm = 0
-  islandX = 0
-  islandZ = -1248
-  islandRadius = 48
-  calmRadius = 108
+  monsterX = 0
+  monsterZ = -1212
+  monsterRadius = 36
+  monsterBoil = 0
 
-  setIsland(x: number, z: number, radius = 48, calmRadius = 108) {
-    this.islandX = x
-    this.islandZ = z
-    this.islandRadius = radius
-    this.calmRadius = calmRadius
-  }
-
-  islandAttenuation(x: number, z: number) {
-    const dist = Math.hypot(x - this.islandX, z - this.islandZ)
-    return 0.08 + 0.92 * smooth(this.islandRadius * 0.82, this.calmRadius, dist)
+  setMonster(x: number, z: number, radius = 36, boil = 0) {
+    this.monsterX = x
+    this.monsterZ = z
+    this.monsterRadius = radius
+    this.monsterBoil = boil
   }
 
   update(t: number, dt: number, difficulty = 0, calm = 0) {
@@ -307,10 +302,7 @@ export class Sea {
   }
 
   height(x: number, z: number) {
-    const atten = this.islandAttenuation(x, z)
-    return (
-      (this.swell.smoothHeight(x, z) + this.chop.height(x, z, 1) + this.rogue.height(x, z)) * atten
-    )
+    return this.swell.smoothHeight(x, z) + this.chop.height(x, z, 1) + this.rogue.height(x, z)
   }
 
   slope(x: number, z: number) {

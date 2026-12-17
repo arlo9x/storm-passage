@@ -90,12 +90,14 @@ void main() {
   stormScatter += vec3(.001,.071,.068) * (curl*(.39+.61*top)+.22*top) * (.47+1.5*back);
   stormScatter *= (.42+.69*shadow) * (1.+uFlash*(.72+2.15*curl));
 
-  // Shallow tropical turquoise near Treasure Island, rich sunlit azure offshore when sunny.
-  float islandDist = length(vWorld.xz - uIsland.xy);
-  float shallow = 1. - smoothstep(uIsland.z * .82, uIsland.z * 1.75, islandDist);
-  vec3 sunnyScatter = mix(vec3(.012, .115, .175), vec3(.055, .36, .34), shallow);
+  // Eerie abyssal bioluminescent underglow pulsing up from beneath the Sea Monster breach zone!
+  float monsterDist = length(vWorld.xz - uMonster.xy);
+  float monsterZone = uMonster.w > .001
+    ? (1. - smoothstep(uMonster.z * .25, uMonster.z * 2.1, monsterDist)) * clamp(uMonster.w, 0., 1.6)
+    : 0.;
+  vec3 sunnyScatter = vec3(.012, .115, .175);
   vec3 scatter = mix(stormScatter, sunnyScatter, uSunny);
-  scatter += vec3(.012, .055, .048) * shallow * (1. - uSunny);
+  scatter += mix(vec3(.015, .16, .16), vec3(.22, .025, .04), .35 + .35 * sin(uTime * 3.5)) * monsterZone * .65;
 
   float fresnel = .023 + .92*fifth(1.-noV);
   vec3 mirror = reflectedSky(refl);
@@ -121,10 +123,22 @@ void main() {
   float wash = sat(churn * (.19 + 1.24*stream + .48*network) + wake.b * (.24 + detail*.91));
   foam = max(foam, wash);
 
-  // White surf ring gently lapping Treasure Island's sandy shore.
-  float shoreWave = sin(islandDist * .65 - uTime * 2.2) * 1.4;
-  float shoreBand = exp(-sq((islandDist - (uIsland.z * .94 + shoreWave)) * .22));
-  foam = max(foam, shoreBand * (.45 + .55 * network) * (.85 - .35 * uSunny));
+  // Violent boiling white sea-foam & concentric shockwave rings erupting around the Sea Monster!
+  if (uMonster.w > .001) {
+    float mrad = max(1., uMonster.z);
+    if (monsterDist < mrad * 2.9) {
+      float mnr = monsterDist / (mrad * 2.9);
+      vec2 mdv = vWorld.xz - uMonster.xy;
+      float mang = atan(mdv.y, mdv.x);
+      vec2 muv = vec2(mang * .636 + uTime * .35, mnr * 4.2 - uTime * 1.45);
+      float mf1 = texture2D(uFoam, muv).r;
+      float mf2 = texture2D(uFoam, muv * vec2(1.9, 1.6) - vec2(.2, uTime * .9)).r;
+      float coreBoil = 1. - smoothstep(.18, .66, mnr);
+      float shockRing = exp(-sq((mnr - fract(uTime * .48)) * 7.5)) * (1. - mnr);
+      float mFoam = clamp((coreBoil * 1.15 + (mf1 * .55 + mf2 * .55) * (1. - smoothstep(.35, 1., mnr)) + shockRing * .85) * uMonster.w, 0., 1.);
+      foam = max(foam, mFoam);
+    }
+  }
 
   // Intense boiling white sea foam & spiral suction ripples concentrated directly beneath each waterspout!
   for (int i = 0; i < 4; i++) {
@@ -177,11 +191,12 @@ void main() {
   bubbles *= 1.-.46*shipShadow;
   water = mix(water,bubbles,foam*.93);
 
-  // Warm golden reflection cast by the Treasure Island hoard on surrounding water.
-  if (islandDist < 135.) {
-    vec3 goldOrigin = vec3(uIsland.x, 9., uIsland.y);
-    float gGlow = lamp(goldOrigin - vWorld, normal, eye) * 4.5 * (1. - smoothstep(45., 135., islandDist));
-    water += vec3(1.0, .78, .25) * gGlow * (.65 + .45 * uSunny);
+  // Glowing abyssal reflection from the Leviathan's eyes & fiery gullet on the boiling dark sea.
+  if (uMonster.w > .01 && monsterDist < 145.) {
+    vec3 mawOrigin = vec3(uMonster.x, 12., uMonster.y);
+    float mGlow = lamp(mawOrigin - vWorld, normal, eye) * 4.2 * (1. - smoothstep(35., 145., monsterDist)) * clamp(uMonster.w, 0., 1.4);
+    water += vec3(.95, .24, .12) * mGlow * (1. - .35 * foam);
+    water += vec3(.08, .58, .54) * monsterZone * .16 * (1. - .5 * foam);
   }
 
   // Ship deck lights, searchlight, and dynamic ship fire/explosion reflection.

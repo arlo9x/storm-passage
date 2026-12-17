@@ -146,11 +146,11 @@ export class Ocean {
     const r = this.sea.rogue
     this.world.uWave.value.set(r.x, r.z, r.nx, r.nz)
     this.world.uRidge.value.set(r.distance, r.amplitude, r.phase, 0)
-    this.world.uIsland.value.set(
-      this.sea.islandX,
-      this.sea.islandZ,
-      this.sea.islandRadius,
-      this.sea.calmRadius,
+    this.world.uMonster.value.set(
+      this.sea.monsterX,
+      this.sea.monsterZ,
+      this.sea.monsterRadius,
+      this.sea.monsterBoil,
     )
     this.wash.update(t, boat, this.world)
     for (const band of this.bands) band.upload(renderer)

@@ -36,10 +36,12 @@ export class RogueWave {
     boatZ: number,
     distanceToGoal: number,
     calm = 0,
+    collapse = false,
   ) {
     this.phase = t * 0.48
-    if (calm > 0.01) {
-      this.amplitude *= Math.exp(-dt * (2.6 + calm * 5))
+    if (calm > 0.01 || collapse) {
+      const rate = collapse ? 3.6 : 2.6 + calm * 5
+      this.amplitude *= Math.exp(-dt * rate)
       if (this.amplitude < 0.05) {
         this.amplitude = 0
         this.active = false

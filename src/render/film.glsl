@@ -1,5 +1,5 @@
 uniform sampler2D frame, tight, broad, halo;
-uniform float uTime, uIris, uWet, uFlash;
+uniform float uTime, uIris, uWet, uFlash, uFade;
 uniform vec2 uSize;
 float hash(vec2 p) {
   vec3 p3=fract(p.xyx*.1031);
@@ -85,5 +85,6 @@ void main() {
   col *= uIris*(1.-.186*dot(v,v));
   vec3 c = grade(col);
   c += (hash(gl_FragCoord.xy+fract(uTime)*173.)-.5) * .018;
+  c *= 1. - clamp(uFade, 0., 1.);
   gl_FragColor=vec4(c,1.);
 }

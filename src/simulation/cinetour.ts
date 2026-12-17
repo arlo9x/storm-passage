@@ -5,6 +5,7 @@ import type { VoyageManager } from './voyage.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 import type { WaterspoutInstance, WaterspoutSystem } from '../atmosphere/waterspout.ts'
 import type { PartId } from '../boat/damage.ts'
+import type { MonsterCameraTarget } from './camera.ts'
 
 export interface ScriptedStrikeRequest {
   partId: PartId
@@ -390,17 +391,19 @@ export class CinetourDirector {
     sea: Sea,
     voyage: VoyageManager,
     dt: number,
+    monster?: MonsterCameraTarget | null,
   ) {
     const t = this.elapsed
     const airborne = vessel.vortexMode !== 'water'
-    const isVictory = voyage.phase === 'victory'
-    const nearFinalWave = !isVictory && !airborne && voyage.distanceToGoal <= 185
+    const isMonster = voyage.phase === 'monster'
+    const nearFinalWave = !isMonster && !airborne && voyage.distanceToGoal <= 185
 
-    // Dynamic multi-cut shot selector framing every slalom weave, mid-map vortex lift, and final mega-wave!
+    // Dynamic multi-cut shot selector framing every slalom weave, mid-map vortex lift, final mega-wave,
+    // and the colossal Sea Monster ambush & chomp finale!
     let shotId = 0
-    if (isVictory) shotId = 10
+    if (isMonster) shotId = voyage.phaseTime >= 2.22 ? 10 : 9
     else if (airborne) shotId = 6
-    else if (nearFinalWave) shotId = voyage.distanceToGoal <= 26 ? 9 : 8
+    else if (nearFinalWave) shotId = 8
     else if (this.postSplashTime >= 0) {
       // Hold each post-splashdown shot longer (~4.5s) so every slalom dodge breathes cinematically before cutting!
       const cycle = Math.floor(this.postSplashTime / 4.5) % 4
@@ -641,35 +644,54 @@ export class CinetourDirector {
         break
       }
       case 9: {
-        // SHOT 9: Triumphant Swoop Over the Bow Straight Toward the Golden Treasure Island Beach!
-        const p = smooth(0, 3.0, st)
-        this.hullToWorld(this.desiredPos, vessel, -4.5 + 8 * p, 6.5 + 5 * p, 14 - 2 * p, false)
-        this.desiredLook.set(voyage.islandCenter.x, 7.5, voyage.islandCenter.z + 16)
-        targetFov = 54 - 6 * p
-        targetRoll = 0
-        posRate = 2.6
-        lookRate = 4.0
+        // SHOT 9: COLOSSAL SHARK-MONSTER BREACH & CHOMP!
+        // Sweeps slightly forward (lz < 0, completely clear of the trailing mega-wave!) into a low 3/4 hero angle
+        // framing the full pointed snout, towering dorsal fin, 46m pectoral wings, glowing gills & ship in the jaws!
+        const anchor = monster?.anchor ?? vessel.position
+        const yaw = monster?.yaw ?? -vessel.heading
+        const baseY = monster?.baseWaterY ?? sea.height(anchor.x, anchor.z)
+        const pt = monster?.phaseTime ?? st
+        const p = smooth(0.15, 1.35, pt)
+        const cs = Math.cos(yaw)
+        const sn = Math.sin(yaw)
+        const lx = 46 + 15 * p
+        const ly = 11.5 + 5.0 * p
+        const lz = -8 - 6 * p
+        this.desiredPos.set(
+          anchor.x + cs * lx + sn * lz,
+          baseY + ly,
+          anchor.z - sn * lx + cs * lz,
+        )
+        this.desiredLook.set(anchor.x, baseY + 5.5 + 10.5 * p, anchor.z)
+        targetFov = 58 - 6 * p
+        targetRoll = -0.04 * Math.sin(pt * 2.1)
+        posRate = pt < 0.8 ? 5.2 : 3.6
+        lookRate = 6.2
         break
       }
       case 10:
       default: {
-        // SHOT 10: Serene Elevated Wide Pull-Out Over Sunlit Treasure Island — Settles Completely Still!
-        const cs = Math.cos(vessel.heading),
-          sn = Math.sin(vessel.heading)
+        // SHOT 10: BREACH CRASH & PLUNGE — Wide unobstructed shot watching the giant shark dive back
+        // underwater with the crushed ship in its jaws before fading smoothly to black!
+        const anchor = monster?.anchor ?? vessel.position
+        const yaw = monster?.yaw ?? -vessel.heading
+        const baseY = monster?.baseWaterY ?? sea.height(anchor.x, anchor.z)
+        const p = smooth(0, 1.4, st)
+        const cs = Math.cos(yaw)
+        const sn = Math.sin(yaw)
+        const lx = 61 + 9 * p
+        const ly = 16.5 + 4.5 * p
+        const lz = -14 + 4 * p
         this.desiredPos.set(
-          vessel.position.x + cs * 14 + sn * 56,
-          vessel.position.y + 36,
-          vessel.position.z + sn * 14 - cs * 56,
+          anchor.x + cs * lx + sn * lz,
+          baseY + ly,
+          anchor.z - sn * lx + cs * lz,
         )
-        this.desiredLook.set(
-          vessel.position.x * 0.45 + voyage.islandCenter.x * 0.55,
-          7.0,
-          vessel.position.z * 0.42 + voyage.islandCenter.z * 0.58,
-        )
-        targetFov = 46
+        this.desiredLook.set(anchor.x, baseY + 14.5 - 12.5 * p, anchor.z)
+        targetFov = 52 - 4 * p
         targetRoll = 0
-        posRate = 1.2
-        lookRate = 1.65
+        posRate = 2.4
+        lookRate = 3.6
         break
       }
     }
@@ -690,8 +712,8 @@ export class CinetourDirector {
 
     this.shakeTime += dt * 42
     this.shake *= Math.exp(-dt * 4.6)
-    const activeShake = isVictory ? 0 : this.shake
-    const driftAmp = isVictory ? 0 : deckCloseMode ? 0.04 : 0.2
+    const activeShake = this.shake
+    const driftAmp = deckCloseMode ? 0.04 : 0.2
     const gx = Math.sin(t * 1.7) * driftAmp + Math.sin(this.shakeTime * 1.13) * activeShake * 0.45
     const gy = Math.cos(t * 1.3) * driftAmp * 0.7 + Math.cos(this.shakeTime * 1.47) * activeShake * 0.36
 

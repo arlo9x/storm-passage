@@ -16,8 +16,8 @@ import { Chase } from './simulation/camera.ts'
 import { CinetourDirector } from './simulation/cinetour.ts'
 import { Controls } from './simulation/controls.ts'
 import { Vessel } from './simulation/vessel.ts'
-import { ISLAND_CENTER_X, ISLAND_CENTER_Z, VoyageManager } from './simulation/voyage.ts'
-import { TreasureIsland } from './world/island.ts'
+import { GOAL_CENTER_X, GOAL_CENTER_Z, GOAL_RADIUS, VoyageManager } from './simulation/voyage.ts'
+import { SeaMonster } from './world/monster.ts'
 import { GameHud } from './ui/hud.ts'
 
 declare function loadingProgress(percent: number): void
@@ -64,9 +64,9 @@ async function launch() {
   const spray = new Spray(world, compact)
   const weather = new WeatherSystem()
   const voyage = new VoyageManager()
-  const island = new TreasureIsland(world, ISLAND_CENTER_X, ISLAND_CENTER_Z, compact)
-  ocean.sea.setIsland(island.center.x, island.center.z, island.radius, 112)
-  ocean.sea.rogue.reset(island.center.x, island.center.z + island.radius)
+  const monster = new SeaMonster(world, compact)
+  ocean.sea.setMonster(0, -1212, 36, 0)
+  ocean.sea.rogue.reset(GOAL_CENTER_X, GOAL_CENTER_Z + GOAL_RADIUS)
 
   const options = new URLSearchParams(location.search)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -83,7 +83,7 @@ async function launch() {
   scene.add(
     makeSky(world),
     ocean.mesh,
-    island.group,
+    monster.group,
     boat.group,
     boat.debrisGroup,
     waterspouts.group,
@@ -97,7 +97,9 @@ async function launch() {
   let time = startTime
   let last = 0
   let megaWaveRumble = 0
+  let monsterFlash = 0
   const tmpPt = new Vector3()
+  const splashPt = new Vector3()
   const camFwd = new Vector3()
   const targetPool: LightningTarget[] = PART_IDS.map((id) => ({
     id,
@@ -112,25 +114,30 @@ async function launch() {
     voyage.reset()
     damage.reset()
     weather.reset()
+    monster.reset()
     vessel.reset(voyage.start.x, voyage.start.z)
     boat.reset()
+    boat.group.visible = true
     effects.clear()
     spray.resetSurface()
-    ocean.sea.rogue.reset(island.center.x, island.center.z + island.radius)
+    ocean.sea.setMonster(0, -1212, 36, 0)
+    ocean.sea.rogue.reset(GOAL_CENTER_X, GOAL_CENTER_Z + GOAL_RADIUS)
     waterspouts.reset(runSeed ^ 0x51a7c3)
     storm.reset(time - startTime)
+    monsterFlash = 0
     camera.camera.up.set(0, 1, 0)
     camera.reset()
     camera.resize(Math.max(1, innerWidth) / Math.max(1, innerHeight))
     controls.unpause()
     hud.reset()
     world.uSunny.value = 0
+    world.uFade.value = 0
     world.uRainDensity.value = 1
     world.uFirePower.value = 0
     world.uLightState.value.set(1, 1, 1, 1)
     ocean.sea.update(time, 0.05, 0, 0)
     vessel.step(0.05, ocean.sea, { thrust: 0, turn: 0 })
-    camera.update(vessel, ocean.sea, 0.05, false)
+    camera.update(vessel, ocean.sea, 0.05, null)
   }
 
   function restartVoyage() {
@@ -183,7 +190,7 @@ async function launch() {
     const t = startTime - i * 0.05
     ocean.sea.update(t, 0.05, 0, 0)
     vessel.step(0.05, ocean.sea, { thrust: 0, turn: 0 })
-    camera.update(vessel, ocean.sea, 0.05, false)
+    camera.update(vessel, ocean.sea, 0.05, null)
     spray.update(vessel, ocean.sea, camera.camera.position, t, 0.05, 1)
   }
 
@@ -217,8 +224,11 @@ async function launch() {
           : controls.sample()
 
         const outcome = voyage.update(dt, vessel.position, damage.isTotallyDestroyed)
-        if (outcome.justWon) {
-          sound.playVictory()
+        if (outcome.justTriggeredMonster) {
+          const waterY = ocean.sea.height(vessel.position.x, vessel.position.z)
+          monster.triggerAmbush(vessel.position, vessel.heading, waterY)
+          addGlobalShake(1.15)
+          spray.burstSplash(monster.anchor, 2.2, time)
         } else if (outcome.justLost) {
           effects.burstExplosion(vessel.position.clone().add(new Vector3(0, 2, 0)), vessel.course, 2.0, time)
           addGlobalShake(2.2)
@@ -227,6 +237,7 @@ async function launch() {
 
         const sunny = voyage.sunny
         world.uSunny.value = sunny
+        world.uFade.value = voyage.fadeToBlack
 
         weather.update(time, dt, voyage.progress, sunny, ocean.sea.surge)
         world.uWind.value.copy(weather.wind)
@@ -240,8 +251,58 @@ async function launch() {
           vessel.position.z,
           voyage.distanceToGoal,
           sunny,
+          voyage.phase === 'monster',
         )
         ocean.sea.update(time, dt, voyage.progress, sunny)
+
+        const anchorWaterY = ocean.sea.height(monster.anchor.x, monster.anchor.z)
+        const mState = monster.update(
+          time,
+          dt,
+          voyage.phase,
+          voyage.phaseTime,
+          voyage.distanceToGoal,
+          vessel.position,
+          anchorWaterY,
+        )
+        ocean.sea.setMonster(mState.boilX, mState.boilZ, mState.boilRadius, mState.boilIntensity)
+
+        if (mState.justBreached) {
+          sound.playMonsterEmerge()
+          addGlobalShake(1.85)
+          if (flashes) monsterFlash = 1.45
+          // Colossal breaching water curtain bursting around the Leviathan!
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2 + 0.4
+            splashPt.set(
+              monster.anchor.x + Math.cos(ang) * 14,
+              anchorWaterY + 1.5,
+              monster.anchor.z + Math.sin(ang) * 14,
+            )
+            spray.burstSplash(splashPt, 2.1, time)
+          }
+        }
+        if (mState.justChomped) {
+          sound.playMonsterChomp()
+          addGlobalShake(2.6)
+          if (flashes) monsterFlash = 1.8
+          effects.burstExplosion(mState.shipClampPos, vessel.course, 2.15, time)
+          spray.burstSplash(mState.shipClampPos, 2.35, time)
+          // Crunch and fling intact ship superstructure parts flying outward from the monster's jaws!
+          for (const id of ['mast', 'cabin', 'bow', 'stern'] as PartId[]) {
+            if (!damage.parts[id].detached) {
+              damage.parts[id].detached = true
+              damage.parts[id].damage = 1
+              boat.detachPart(id, vessel, damage)
+            }
+          }
+        }
+        if (mState.justSubmerged) {
+          sound.playMonsterSubmerge()
+          addGlobalShake(1.25)
+          splashPt.set(monster.anchor.x, anchorWaterY + 1.0, monster.anchor.z)
+          spray.burstSplash(splashPt, 2.4, time)
+        }
 
         waterspouts.update(
           time,
@@ -263,11 +324,20 @@ async function launch() {
           headCurrent: 0.7 + voyage.progress * 2.4,
           handling,
           vortex,
-          islandX: island.center.x,
-          islandZ: island.center.z,
-          islandRadius: island.radius,
           sinking: voyage.phase === 'destroyed',
-          victory: voyage.phase === 'victory',
+          monster:
+            voyage.phase === 'monster'
+              ? {
+                  anchorX: monster.anchor.x,
+                  anchorZ: monster.anchor.z,
+                  clamped: mState.shipClamped,
+                  liftY: mState.shipLiftY,
+                  pitchTarget: mState.shipPitchTarget,
+                  rollTarget: mState.shipRollTarget,
+                  clampPos: mState.shipClampPos,
+                  clampQuat: mState.shipClampQuat,
+                }
+              : undefined,
         })
 
         if (vortexCaptured) addGlobalShake(0.65)
@@ -309,8 +379,25 @@ async function launch() {
           true,
         )
 
+        // Dramatic lightning backlight flash illuminating the giant shark clearly on breach & chomp!
+        if (mState.stage === 'emerge' && flashes) {
+          monsterFlash = Math.max(monsterFlash, 0.52)
+        }
+        if (monsterFlash > 0.005) {
+          monsterFlash *= Math.exp(-dt * 2.8)
+          world.uFlash.value = Math.max(world.uFlash.value, monsterFlash)
+          // Position lightning light source on the camera-front side of the monster so it illuminates the face, teeth & belly!
+          const cs = Math.cos(monster.anchorYaw)
+          const sn = Math.sin(monster.anchorYaw)
+          world.uBolt.value.set(
+            monster.anchor.x + cs * 36 - sn * 24,
+            monster.baseWaterY + 46,
+            monster.anchor.z - sn * 36 - cs * 24,
+          )
+        }
+
         // Fire the 2 guaranteed dramatic lightning strikes during Cinetour (plus natural random strikes can also ignite fires!)
-        if (cinetour.active && activeTargets.length > 0) {
+        if (cinetour.active && activeTargets.length > 0 && voyage.phase === 'playing') {
           const scripted = cinetour.pollScriptedStrike(vessel, voyage)
           if (scripted) {
             const chosen =
@@ -329,7 +416,12 @@ async function launch() {
             sound.playExplosion(1.2)
             if (rep.newlyDetached) triggerPartDetachment(rep.partId, time)
           }
-        } else if (strikeRes.hitPartId && strikeRes.hitWorldPos && strikeRes.hitLocalPos) {
+        } else if (
+          voyage.phase === 'playing' &&
+          strikeRes.hitPartId &&
+          strikeRes.hitWorldPos &&
+          strikeRes.hitLocalPos
+        ) {
           const hitId = strikeRes.hitPartId as PartId
           const strikeDamage = 44 + voyage.progress * 24
           const rep = damage.applyHit(hitId, strikeDamage, strikeRes.hitLocalPos, true)
@@ -348,15 +440,17 @@ async function launch() {
         let brightestFire = 0
         let fireAnchor: Vector3 | null = null
         let totalFire = 0
-        for (const id of PART_IDS) {
-          const st = damage.parts[id]
-          if (st.detached || (st.damage <= 0.15 && !st.onFire)) continue
-          vessel.local(tmpPt, st.hitLocal.x, st.hitLocal.y, st.hitLocal.z)
-          effects.emitPartDamage(tmpPt, vessel.course, st.damage, st.fireIntensity, time, dt)
-          totalFire += st.fireIntensity
-          if (st.fireIntensity > brightestFire) {
-            brightestFire = st.fireIntensity
-            fireAnchor = tmpPt.clone()
+        if (!mState.shipHidden) {
+          for (const id of PART_IDS) {
+            const st = damage.parts[id]
+            if (st.detached || (st.damage <= 0.15 && !st.onFire)) continue
+            vessel.local(tmpPt, st.hitLocal.x, st.hitLocal.y, st.hitLocal.z)
+            effects.emitPartDamage(tmpPt, vessel.course, st.damage, st.fireIntensity, time, dt)
+            totalFire += st.fireIntensity
+            if (st.fireIntensity > brightestFire) {
+              brightestFire = st.fireIntensity
+              fireAnchor = tmpPt.clone()
+            }
           }
         }
         effects.finishFrame(dt, fireAnchor, Math.min(1.3, totalFire), time)
@@ -368,17 +462,18 @@ async function launch() {
         })
 
         const updatedHandling = damage.getHandlingModifiers()
+        const lightsAlive = mState.shipHidden ? 0 : 1
         world.uLightState.value.set(
-          updatedHandling.searchlight,
-          updatedHandling.cabinLight,
-          updatedHandling.deckPortLight,
-          updatedHandling.deckStbdLight,
+          updatedHandling.searchlight * lightsAlive,
+          updatedHandling.cabinLight * lightsAlive,
+          updatedHandling.deckPortLight * lightsAlive,
+          updatedHandling.deckStbdLight * lightsAlive,
         )
 
+        boat.group.visible = !mState.shipHidden
         boat.update(vessel, damage, time, renderer)
         placeLights(world, vessel)
         ocean.upload(renderer, vessel, time)
-        island.update(voyage.distanceToGoal, sunny)
 
         spray.update(vessel, ocean.sea, camera.camera.position, time, dt, weather.rainDensity)
         sound.update(
@@ -388,10 +483,11 @@ async function launch() {
             storm: weather.stormIntensity,
             rainDensity: weather.rainDensity,
             gustStrength: weather.gustStrength,
-            megaWaveRumble,
+            megaWaveRumble: Math.max(megaWaveRumble, mState.boilIntensity * 0.85),
             vortexIntensity: vortexCaptured ? 1 : vortex.proximity,
             fireIntensity: totalFire,
             sunny,
+            fadeToBlack: voyage.fadeToBlack,
           },
           thunderDelay,
           camera.camera,
@@ -401,10 +497,20 @@ async function launch() {
         hud.update(voyage, cinetour.active)
       }
 
+      const monsterCam =
+        voyage.phase === 'monster'
+          ? {
+              anchor: monster.anchor,
+              yaw: monster.anchorYaw,
+              baseWaterY: monster.baseWaterY,
+              phaseTime: voyage.phaseTime,
+            }
+          : null
+
       if (cinetour.active) {
-        cinetour.updateCamera(camera.camera, vessel, ocean.sea, voyage, delta)
+        cinetour.updateCamera(camera.camera, vessel, ocean.sea, voyage, delta, monsterCam)
       } else {
-        camera.update(vessel, ocean.sea, delta, voyage.phase === 'victory')
+        camera.update(vessel, ocean.sea, delta, monsterCam)
       }
       post.render(scene, camera.camera, dt)
     }

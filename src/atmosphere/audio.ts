@@ -16,6 +16,7 @@ export interface AudioState {
   vortexIntensity: number
   fireIntensity: number
   sunny: number
+  fadeToBlack?: number
 }
 
 class Mixer {
@@ -175,28 +176,69 @@ class Mixer {
     this.hit(now + 0.09, 0.95 * s, 85, 2.4, false, this.master)
   }
 
-  playVictory() {
+  playMonsterEmerge() {
     const ctx = this.context
     const now = ctx.currentTime
-    // Warm sunlit major 9th chord swell celebrating arrival at Treasure Island.
-    const freqs = [261.63, 329.63, 392.0, 493.88, 587.33]
+    // 1. Colossal underwater ocean breach roar & wall of water bursting upward
+    this.hit(now, 1.85, 110, 2.8, false, this.master)
+    this.hit(now + 0.08, 1.35, 1650, 2.2, true, this.bow)
+    // 2. Terrifying deep Leviathan guttural roar (layered detuned low oscillators through resonant formant)
+    const freqs = [54, 68, 82, 109]
     for (let i = 0; i < freqs.length; i++) {
       const osc = ctx.createOscillator()
+      const filter = ctx.createBiquadFilter()
       const gain = ctx.createGain()
-      osc.type = i % 2 === 0 ? 'triangle' : 'sine'
-      osc.frequency.value = freqs[i]
-      const start = now + i * 0.09
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.065, start + 0.45)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 3.4)
-      osc.connect(gain).connect(this.master)
-      osc.start(start)
-      osc.stop(start + 3.5)
+      osc.type = i < 2 ? 'sawtooth' : 'triangle'
+      osc.frequency.setValueAtTime(freqs[i] * 1.18, now)
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.56, now + 1.85)
+      filter.type = 'bandpass'
+      filter.Q.value = 3.2
+      filter.frequency.setValueAtTime(260 + i * 95, now)
+      filter.frequency.exponentialRampToValueAtTime(85 + i * 28, now + 1.85)
+      gain.gain.setValueAtTime(0.0001, now)
+      gain.gain.exponentialRampToValueAtTime(0.18 - i * 0.025, now + 0.28)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.05)
+      osc.connect(filter).connect(gain).connect(this.master)
+      osc.start(now)
+      osc.stop(now + 2.15)
       osc.onended = () => {
         osc.disconnect()
+        filter.disconnect()
         gain.disconnect()
       }
     }
+  }
+
+  playMonsterChomp() {
+    const ctx = this.context
+    const now = ctx.currentTime
+    // Brutal colossal jaw-slam sub-bass shockwave + metallic steel crunch + roaring splash!
+    this.hit(now, 2.2, 130, 1.8, false, this.master)
+    this.hit(now, 1.65, 2900, 0.55, true, this.bow)
+    this.hit(now + 0.04, 1.45, 780, 0.85, true, this.master)
+    this.hit(now + 0.08, 1.7, 72, 2.4, false, this.master)
+    // Resonant low bone/hull snap thump
+    const thump = ctx.createOscillator()
+    const tGain = ctx.createGain()
+    thump.type = 'sine'
+    thump.frequency.setValueAtTime(118, now)
+    thump.frequency.exponentialRampToValueAtTime(26, now + 0.42)
+    tGain.gain.setValueAtTime(0.45, now)
+    tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48)
+    thump.connect(tGain).connect(this.master)
+    thump.start(now)
+    thump.stop(now + 0.52)
+    thump.onended = () => {
+      thump.disconnect()
+      tGain.disconnect()
+    }
+  }
+
+  playMonsterSubmerge() {
+    const now = this.context.currentTime
+    this.hit(now, 1.5, 165, 2.3, false, this.master)
+    this.hit(now + 0.12, 1.1, 1450, 1.8, true, this.bow)
+    this.hit(now + 0.25, 1.25, 68, 2.9, false, this.master)
   }
 
   update(
@@ -212,7 +254,8 @@ class Mixer {
     const right = this.right.set(1, 0, 0).applyQuaternion(camera.quaternion)
     const delta = this.offset
     const calm = clamp(state.sunny, 0, 1)
-    const stormActive = 1 - calm
+    const blackout = clamp(state.fadeToBlack ?? 0, 0, 1)
+    const stormActive = (1 - calm) * (1 - blackout * 0.92)
 
     // Final mega-wave deep roar.
     this.undertow.gain.gain.setTargetAtTime(0.75 * state.megaWaveRumble * stormActive, now, 0.16)
@@ -270,7 +313,11 @@ class Mixer {
 
     // Engine harmonics roar higher and louder during Shift Boost!
     const hz = 32 + thrust * 31 + speed * 12 + boost * 24 + Math.sin(t * 9) * 0.34
-    const motorVol = (0.048 + speed * 0.055 + thrust * 0.06 + boost * 0.085) * (1 - calm * 0.75) * rear
+    const motorVol =
+      (0.048 + speed * 0.055 + thrust * 0.06 + boost * 0.085) *
+      (1 - calm * 0.75) *
+      (1 - blackout) *
+      rear
     this.motor.gain.setTargetAtTime(motorVol, now, 0.15)
     for (let i = 0; i < this.harmonics.length; i++) {
       this.harmonics[i].frequency.setTargetAtTime(hz * (i + 1) + i * 0.263, now, 0.2)
@@ -353,8 +400,16 @@ export class StormAudio {
     if (this.started && !this.paused && !this.muted) this.mix?.playSplashdown(intensity)
   }
 
-  playVictory() {
-    if (this.started && !this.paused && !this.muted) this.mix?.playVictory()
+  playMonsterEmerge() {
+    if (this.started && !this.paused && !this.muted) this.mix?.playMonsterEmerge()
+  }
+
+  playMonsterChomp() {
+    if (this.started && !this.paused && !this.muted) this.mix?.playMonsterChomp()
+  }
+
+  playMonsterSubmerge() {
+    if (this.started && !this.paused && !this.muted) this.mix?.playMonsterSubmerge()
   }
 
   private sync() {

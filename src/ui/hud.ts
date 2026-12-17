@@ -1,6 +1,6 @@
 import type { VoyageManager } from '../simulation/voyage.ts'
 
-// Minimal UI: sleek Cinetour trigger button + Replay button when finished (zero HUD text/stats).
+// Minimal UI: sleek Cinetour trigger button + Replay button when finished (zero text panels/stats).
 export class GameHud {
   private readonly overlay = document.getElementById('end-overlay')!
   private readonly replayBtn = document.getElementById('replay-btn') as HTMLButtonElement

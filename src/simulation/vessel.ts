@@ -16,16 +16,24 @@ export interface SplashdownEvent {
   roll: number
 }
 
+export interface MonsterGrip {
+  anchorX: number
+  anchorZ: number
+  clamped: boolean
+  liftY: number
+  pitchTarget: number
+  rollTarget: number
+  clampPos: Vector3
+  clampQuat: Quaternion
+}
+
 export interface VesselEnvironment {
   wind?: Vector3
   headCurrent?: number
   handling?: HandlingModifiers
   vortex?: VortexSample
-  islandX?: number
-  islandZ?: number
-  islandRadius?: number
   sinking?: boolean
-  victory?: boolean
+  monster?: MonsterGrip
 }
 
 // Local frame in metres, bow towards -Z. Stations run from transom to stem.
@@ -130,10 +138,11 @@ export class Vessel {
     const steering = env.sinking ? 0 : (handling?.steering ?? 1)
     const bowDragScale = handling?.bowDragScale ?? 1
 
-    const command = env.sinking || env.victory ? 0 : control.thrust
+    const inMonster = Boolean(env.monster)
+    const command = env.sinking || inMonster ? 0 : control.thrust
 
     this.throttle = damp(this.throttle, command, command < this.throttle ? 6.4 : 5.2, dt)
-    this.rudder = damp(this.rudder, env.sinking || env.victory ? 0 : control.turn, 10.8, dt)
+    this.rudder = damp(this.rudder, env.sinking || inMonster ? 0 : control.turn, 10.8, dt)
     this.boostLevel = smooth(24, 48, this.speed)
 
     // Full normal throttle now delivers the previous Shift-Boost top speed (~52-54 m/s)!
@@ -165,7 +174,7 @@ export class Vessel {
 
     // Direct physical interaction with wind gusts and oncoming wave slopes.
     const wind = env.wind
-    if (wind && !env.victory) {
+    if (wind && !inMonster) {
       // Crosswind pushes laterally and weathervanes the bow.
       const crossWind = wind.x * cosine + wind.z * sine
       const headWind = -wind.x * sine + wind.z * cosine
@@ -178,7 +187,7 @@ export class Vessel {
     // Wave slope gravity push & broaching torque.
     let wavePushX = 0
     let wavePushZ = 0
-    if (typeof sea.slope === 'function' && !env.victory) {
+    if (typeof sea.slope === 'function' && !inMonster) {
       const sl = sea.slope(this.position.x, this.position.z)
       wavePushX = -sl.x * 4.8
       wavePushZ = -sl.z * 4.8
@@ -189,7 +198,7 @@ export class Vessel {
     this.heading += this.yawRate * dt
     this.drift = damp(this.drift, -pace * this.yawRate * 0.18 - this.roll * 1.45, 2.2, dt)
 
-    const headCurrent = env.victory ? 0 : (env.headCurrent ?? 0.55)
+    const headCurrent = inMonster ? 0 : (env.headCurrent ?? 0.55)
     const vx = (pace * sine + this.drift * cosine) * speedScale + wavePushX
     const vz = (-pace * cosine + this.drift * sine) * speedScale + headCurrent + wavePushZ
 
@@ -197,10 +206,22 @@ export class Vessel {
     // Release suction while vortexCooldown is active so a vessel that just splashed down can escape cleanly!
     let pullX = 0
     let pullZ = 0
-    if (env.vortex && !env.sinking && !env.victory) {
+    if (env.vortex && !env.sinking && !inMonster) {
       const pullScale = this.vortexCooldown > 0 ? smooth(2.6, 0, this.vortexCooldown) : 1
       pullX = env.vortex.pullX * pullScale
       pullZ = env.vortex.pullZ * pullScale
+    }
+
+    if (env.monster && !env.monster.clamped) {
+      // Suction of the erupting water dome centers the ship right into the monster's rising open jaws!
+      this.speed *= Math.exp(-dt * 4.2)
+      const nextX = damp(this.position.x, env.monster.anchorX, 4.2, dt)
+      const nextZ = damp(this.position.z, env.monster.anchorZ, 4.2, dt)
+      const dtSafe = Math.max(0.001, dt)
+      this.course.set((nextX - this.position.x) / dtSafe, 0, (nextZ - this.position.z) / dtSafe)
+      this.position.x = nextX
+      this.position.z = nextZ
+      return
     }
 
     this.course.set(vx + pullX, 0, vz + pullZ)
@@ -330,12 +351,28 @@ export class Vessel {
     this.lastSplashdown = null
     if (this.vortexCooldown > 0) this.vortexCooldown = Math.max(0, this.vortexCooldown - dt)
 
+    // Once the giant Sea Monster's jaws clamp shut around the ship, lock the crushed hull to the jaws!
+    if (env.monster?.clamped) {
+      this.throttle = 0
+      this.boostLevel = 0
+      this.rudder = 0
+      this.speed = 0
+      this.vortexMode = 'water'
+      this.capturedSpout = null
+      this.course.set(0, 0, 0)
+      this.position.copy(env.monster.clampPos)
+      this.attitude.copy(env.monster.clampQuat)
+      this.impact = 1
+      this.slam = 0
+      return
+    }
+
     // Check for waterspout core capture!
     if (
       this.vortexMode === 'water' &&
       this.vortexCooldown <= 0 &&
       !env.sinking &&
-      !env.victory &&
+      !env.monster &&
       env.vortex?.inCore &&
       env.vortex.spout
     ) {
@@ -367,19 +404,6 @@ export class Vessel {
 
     this.advance(dt, control, sea, env)
 
-    // Keep hull from clipping inside the solid core of Treasure Island.
-    if (env.islandRadius && env.islandX !== undefined && env.islandZ !== undefined) {
-      const dx = this.position.x - env.islandX
-      const dz = this.position.z - env.islandZ
-      const dist = Math.hypot(dx, dz)
-      const minDist = env.islandRadius + 2.5
-      if (dist < minDist && dist > 0.001) {
-        this.position.x = env.islandX + (dx / dist) * minDist
-        this.position.z = env.islandZ + (dz / dist) * minDist
-        this.speed *= Math.exp(-dt * 8)
-      }
-    }
-
     this.followWave(sea)
     const sn = Math.sin(this.heading),
       cs = Math.cos(this.heading)
@@ -400,10 +424,11 @@ export class Vessel {
     const water = mean / area
     const planing = smooth(3, 16, this.speed / speedScale)
     if (env.sinking) this.sinkDepth = Math.min(7.5, this.sinkDepth + dt * 1.15)
-    const targetLevel = water - 0.153 + planing * (0.095 + 0.08 * this.boostLevel) - this.sinkDepth
-    const pitchBias = env.handling?.pitchBias ?? 0
-    const rollBias = env.handling?.rollBias ?? 0
-    const windRoll = env.wind && !env.victory
+    const monsterLift = env.monster ? env.monster.liftY : 0
+    const targetLevel = water - 0.153 + planing * (0.095 + 0.08 * this.boostLevel) - this.sinkDepth + monsterLift
+    const pitchBias = (env.handling?.pitchBias ?? 0) + (env.monster ? env.monster.pitchTarget : 0)
+    const rollBias = (env.handling?.rollBias ?? 0) + (env.monster ? env.monster.rollTarget : 0)
+    const windRoll = env.wind && !env.monster
       ? clamp((env.wind.x * cs + env.wind.z * sn) * 0.009, -0.14, 0.14)
       : 0
     const sinkTilt = env.sinking ? 0.42 * clamp(this.sinkDepth / 4, 0, 1) : 0

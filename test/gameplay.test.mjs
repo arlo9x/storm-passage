@@ -112,7 +112,7 @@ test('Waterspout captures vessel, lifts it out of water with controls locked, dr
   assert.ok(damage.integrity < 1)
 })
 
-test('VoyageManager tracks goal distance, triggers sunny calm victory, and resets cleanly', () => {
+test('VoyageManager tracks goal distance, triggers Sea Monster ambush & fade-to-black ending, and resets cleanly', () => {
   const voyage = new VoyageManager()
   const weather = new WeatherSystem()
   const pos = new Vector3(0, 0, 0)
@@ -128,25 +128,28 @@ test('VoyageManager tracks goal distance, triggers sunny calm victory, and reset
   assert.equal(voyage.inFinalHundred, true)
   assert.equal(voyage.phase, 'playing')
 
-  // Arrive at Treasure Island shore -> victory!
-  pos.set(0, 0, -1192)
+  // Reach ambush zone -> Sea Monster erupts!
+  pos.set(0, 0, -1188)
   const res = voyage.update(0.1, pos, false)
-  assert.equal(res.justWon, true)
-  assert.equal(voyage.phase, 'victory')
+  assert.equal(res.justTriggeredMonster, true)
+  assert.equal(voyage.phase, 'monster')
+  assert.equal(voyage.fadeToBlack, 0)
 
-  // Over ~3 seconds, weather calms to sunny, wind quiet, rain cleared, and replay button appears!
-  for (let i = 0; i < 120; i++) {
+  // Advance ~5.0 seconds through fast shark fin stalk, breach, chomp, submerge, and fade-to-black:
+  // Storm stays active (never turns sunny), fade reaches 1, and replay button appears!
+  for (let i = 0; i < 150; i++) {
     voyage.update(1 / 30, pos, false)
     weather.update(10 + i / 30, 1 / 30, voyage.progress, voyage.sunny, 0)
   }
-  assert.ok(voyage.sunny > 0.95, `Expected sunny sky (${voyage.sunny})`)
-  assert.ok(weather.rainDensity < 0.05, `Expected rain cleared (${weather.rainDensity})`)
-  assert.ok(weather.wind.length() < 2.2, `Expected calm wind (${weather.wind.length()})`)
+  assert.equal(voyage.sunny, 0, 'Storm should stay dark and raging during monster finale')
+  assert.ok(weather.rainDensity > 0.4, `Expected storm rain to persist (${weather.rainDensity})`)
+  assert.ok(voyage.fadeToBlack > 0.95, `Expected fade to black near 1 (${voyage.fadeToBlack})`)
   assert.equal(voyage.showEndScreen, true)
 
   voyage.reset()
   assert.equal(voyage.phase, 'playing')
   assert.equal(voyage.sunny, 0)
+  assert.equal(voyage.fadeToBlack, 0)
   assert.equal(voyage.showEndScreen, false)
 })
 
@@ -195,27 +198,27 @@ test('Lightning strikes frequently inside camera FOV with balanced lower ship-hi
   assert.equal(randomInView, randomTotal, 'All random storm strikes should appear within the camera FOV')
 })
 
-test('Victory camera zooms out and rises high, then settles still without rotating', () => {
+test('Monster finale camera swings to dramatic 3/4 broadside vantage framing the breach', () => {
   const boat = new Vessel()
   const cam = new Chase()
-  boat.reset(0, -1195)
-  cam.update(boat, levelSea, 1 / 30, false)
+  boat.reset(0, -1188)
+  cam.update(boat, levelSea, 1 / 30, null)
   const initialDist = cam.camera.position.distanceTo(boat.position)
-  const initialY = cam.camera.position.y
 
-  for (let i = 0; i < 150; i++) cam.update(boat, levelSea, 1 / 30, true)
-  const highDist = cam.camera.position.distanceTo(boat.position)
-  const highY = cam.camera.position.y
-  const settledX = cam.camera.position.x
-  const settledZ = cam.camera.position.z
-
-  assert.ok(highDist > initialDist * 2.0, `Expected camera zoomed out high (${highDist} vs ${initialDist})`)
-  assert.ok(highY > initialY + 18, `Expected elevated camera (${highY} vs ${initialY})`)
-
-  // Advance another 3 seconds: camera must remain still (no orbiting rotation).
-  for (let i = 0; i < 90; i++) cam.update(boat, levelSea, 1 / 30, true)
-  assert.ok(Math.abs(cam.camera.position.x - settledX) < 0.35, 'Victory camera should not orbit')
-  assert.ok(Math.abs(cam.camera.position.z - settledZ) < 0.35, 'Victory camera should not orbit')
+  const anchor = new Vector3(0, 0, -1195)
+  for (let i = 0; i < 90; i++) {
+    cam.update(boat, levelSea, 1 / 30, {
+      anchor,
+      yaw: 0,
+      baseWaterY: 0,
+      phaseTime: i / 30,
+    })
+  }
+  const monsterDist = cam.camera.position.distanceTo(anchor)
+  assert.ok(monsterDist > initialDist * 2.0, `Expected wide 3/4 monster framing (${monsterDist} vs ${initialDist})`)
+  assert.ok(cam.camera.position.x > 30, `Expected broadside +X camera offset, got x=${cam.camera.position.x}`)
+  assert.ok(cam.camera.position.z < anchor.z - 4, `Expected unobstructed -Z front-3/4 camera side, got z=${cam.camera.position.z}`)
+  assert.ok(cam.camera.position.y > 10, `Expected elevated sea clearance, got y=${cam.camera.position.y}`)
 })
 
 test('Camera aligns gently via shortest angle after multi-turn waterspout spin and splashdown', () => {
@@ -295,7 +298,7 @@ function runCinetourSimulation(useRealStormSea) {
   let maxCamY = -Infinity
   let minCamY = Infinity
   let maxAltitude = 0
-  let reachedVictory = false
+  let reachedMonsterEnd = false
   let captureZ = null
   let splashDistFromSpout3 = 0
   let maxWaveSideOffset = 0
@@ -309,7 +312,15 @@ function runCinetourSimulation(useRealStormSea) {
 
     if (useRealStormSea) {
       weather.update(t, dt, voyage.progress, voyage.sunny, sea.surge)
-      sea.rogue.update(t, dt, boat.position.x, boat.position.z, voyage.distanceToGoal, voyage.sunny)
+      sea.rogue.update(
+        t,
+        dt,
+        boat.position.x,
+        boat.position.z,
+        voyage.distanceToGoal,
+        voyage.sunny,
+        voyage.phase === 'monster',
+      )
       sea.update(t, dt, voyage.progress, voyage.sunny)
     }
 
@@ -353,10 +364,6 @@ function runCinetourSimulation(useRealStormSea) {
       headCurrent: useRealStormSea ? 0.55 + voyage.progress * 0.95 : 0.55,
       handling: damage.getHandlingModifiers(),
       vortex,
-      islandX: voyage.islandCenter.x,
-      islandZ: voyage.islandCenter.z,
-      islandRadius: voyage.islandRadius,
-      victory: voyage.phase === 'victory',
     })
     if (wasWater && boat.vortexMode === 'captured' && captureZ === null) {
       captureZ = boat.position.z
@@ -416,14 +423,14 @@ function runCinetourSimulation(useRealStormSea) {
       maxWaveSideOffset = Math.max(maxWaveSideOffset, sideProj)
     }
 
-    if (voyage.phase === 'victory' && voyage.showEndScreen) {
-      reachedVictory = true
+    if (voyage.phase === 'monster' && voyage.showEndScreen) {
+      reachedMonsterEnd = true
       break
     }
   }
 
   return {
-    reachedVictory,
+    reachedMonsterEnd,
     strikesHit,
     vortexCaptures: director.stats.vortexCaptures,
     captureZ,
@@ -438,12 +445,12 @@ function runCinetourSimulation(useRealStormSea) {
   }
 }
 
-test('Cinetour weaves opposite every waterspout, gets caught once at mid-map, and dodges the rest to Treasure Island (flat & real storm sea)', () => {
+test('Cinetour weaves opposite every waterspout, gets caught once at mid-map, and ends with the Sea Monster chomp (flat & real storm sea)', () => {
   for (const useRealStormSea of [false, true]) {
     const label = useRealStormSea ? 'real storm sea' : 'flat sea'
     const res = runCinetourSimulation(useRealStormSea)
 
-    assert.equal(res.reachedVictory, true, `[${label}] Cinetour must reach Treasure Island victory`)
+    assert.equal(res.reachedMonsterEnd, true, `[${label}] Cinetour must reach the Sea Monster finale`)
     assert.equal(res.strikesHit, 2, `[${label}] Expected 2 scripted lightning hits, got ${res.strikesHit}`)
     assert.equal(res.vortexCaptures, 1, `[${label}] Expected exactly 1 mid-map waterspout capture, got ${res.vortexCaptures}`)
     assert.ok(
